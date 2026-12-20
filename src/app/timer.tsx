@@ -1,13 +1,13 @@
 
 import { useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Pressable,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useWorkouts } from '../context/WorkoutContext';
 
 const RED = '#EF4444';
 
@@ -21,26 +21,16 @@ const PRESETS = [
 export default function TimerScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const [seconds, setSeconds] = useState(60);
-  const [running, setRunning] = useState(false);
-  const [selectedPreset, setSelectedPreset] = useState(60);
 
-  useEffect(() => {
-    if (!running) return;
+  const {
+    restTimer,
+    updateRestTimer,
+    clearRestTimer,
+  } = useWorkouts();
 
-    const interval = setInterval(() => {
-      setSeconds(current => {
-        if (current <= 1) {
-          setRunning(false);
-          return 0;
-        }
-
-        return current - 1;
-      });
-    }, 1000);
-
-    return () => clearInterval(interval);
-  }, [running]);
+  const seconds = restTimer.remainingSeconds;
+  const running = restTimer.running;
+  const selectedPreset = restTimer.selectedPreset;
 
   const formatTime = (value: number) => {
     const minutes = Math.floor(value / 60);
@@ -50,18 +40,68 @@ export default function TimerScreen() {
   };
 
   const selectPreset = (value: number) => {
-    setRunning(false);
-    setSelectedPreset(value);
-    setSeconds(value);
+    updateRestTimer({
+      remainingSeconds: value,
+      selectedPreset: value,
+      running: false,
+      endTime: null,
+      active: false,
+    });
   };
 
   const adjustTime = (amount: number) => {
-    setSeconds(current => Math.max(0, current + amount));
+    const newSeconds = Math.max(0, seconds + amount);
+
+    updateRestTimer({
+      ...restTimer,
+      remainingSeconds: newSeconds,
+      running: running && newSeconds > 0,
+      endTime:
+        running && newSeconds > 0
+          ? Date.now() + newSeconds * 1000
+          : null,
+      active: restTimer.active && newSeconds > 0,
+    });
+  };
+
+  const startPauseTimer = () => {
+    if (running) {
+      const remaining = restTimer.endTime
+        ? Math.max(
+            0,
+            Math.ceil((restTimer.endTime - Date.now()) / 1000)
+          )
+        : seconds;
+
+      updateRestTimer({
+        ...restTimer,
+        remainingSeconds: remaining,
+        running: false,
+        endTime: null,
+        active: remaining > 0,
+      });
+
+      return;
+    }
+
+    if (seconds <= 0) return;
+
+    updateRestTimer({
+      ...restTimer,
+      running: true,
+      endTime: Date.now() + seconds * 1000,
+      active: true,
+    });
   };
 
   const resetTimer = () => {
-    setRunning(false);
-    setSeconds(selectedPreset);
+    updateRestTimer({
+      remainingSeconds: selectedPreset,
+      selectedPreset,
+      running: false,
+      endTime: null,
+      active: false,
+    });
   };
 
   return (
@@ -75,7 +115,10 @@ export default function TimerScreen() {
       ]}
     >
       <Pressable
-        style={styles.backButton}
+        style={({ pressed }) => [
+          styles.backButton,
+          pressed && styles.backPressed,
+        ]}
         onPress={() => router.back()}
       >
         <Text style={styles.back}>BACK</Text>
@@ -93,16 +136,18 @@ export default function TimerScreen() {
         {PRESETS.map(preset => (
           <Pressable
             key={preset.seconds}
-            style={[
+            style={({ pressed }) => [
               styles.presetButton,
               selectedPreset === preset.seconds && styles.presetSelected,
+              pressed && styles.buttonPressed,
             ]}
             onPress={() => selectPreset(preset.seconds)}
           >
             <Text
               style={[
                 styles.presetText,
-                selectedPreset === preset.seconds && styles.presetTextSelected,
+                selectedPreset === preset.seconds &&
+                  styles.presetTextSelected,
               ]}
             >
               {preset.label}
@@ -113,21 +158,31 @@ export default function TimerScreen() {
 
       <View style={styles.timerCard}>
         <Text style={styles.timerLabel}>
-          {running ? 'REST IN PROGRESS' : 'TIME REMAINING'}
+          {running
+            ? 'REST IN PROGRESS'
+            : restTimer.active
+              ? 'TIMER PAUSED'
+              : 'TIME REMAINING'}
         </Text>
 
         <Text style={styles.time}>{formatTime(seconds)}</Text>
 
         <View style={styles.adjustments}>
           <Pressable
-            style={styles.adjustButton}
+            style={({ pressed }) => [
+              styles.adjustButton,
+              pressed && styles.buttonPressed,
+            ]}
             onPress={() => adjustTime(-30)}
           >
             <Text style={styles.adjustText}>-30 SEC</Text>
           </Pressable>
 
           <Pressable
-            style={styles.adjustButton}
+            style={({ pressed }) => [
+              styles.adjustButton,
+              pressed && styles.buttonPressed,
+            ]}
             onPress={() => adjustTime(30)}
           >
             <Text style={styles.adjustText}>+30 SEC</Text>
@@ -136,11 +191,12 @@ export default function TimerScreen() {
       </View>
 
       <Pressable
-        style={[
+        style={({ pressed }) => [
           styles.startButton,
           seconds === 0 && !running && styles.disabledButton,
+          pressed && styles.buttonPressed,
         ]}
-        onPress={() => setRunning(!running)}
+        onPress={startPauseTimer}
         disabled={seconds === 0 && !running}
       >
         <Text style={styles.startText}>
@@ -148,7 +204,13 @@ export default function TimerScreen() {
         </Text>
       </Pressable>
 
-      <Pressable style={styles.resetButton} onPress={resetTimer}>
+      <Pressable
+        style={({ pressed }) => [
+          styles.resetButton,
+          pressed && styles.buttonPressed,
+        ]}
+        onPress={resetTimer}
+      >
         <Text style={styles.resetText}>RESET TIMER</Text>
       </Pressable>
     </View>
@@ -163,6 +225,10 @@ const styles = StyleSheet.create({
   },
   backButton: {
     alignSelf: 'flex-start',
+  },
+  backPressed: {
+    opacity: 0.65,
+    transform: [{ scale: 0.96 }],
   },
   back: {
     color: RED,
@@ -296,5 +362,9 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     letterSpacing: 1,
     fontFamily: 'Roboto',
+  },
+  buttonPressed: {
+    opacity: 0.75,
+    transform: [{ scale: 0.97 }],
   },
 });

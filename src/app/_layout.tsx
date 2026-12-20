@@ -23,7 +23,6 @@ export default function RootLayout() {
           <Stack.Screen name="routine-details" />
           <Stack.Screen name="start-training" />
           <Stack.Screen name="timer" />
-          <Stack.Screen name="explore" />
         </Stack>
       </WorkoutProvider>
     </SafeAreaProvider>

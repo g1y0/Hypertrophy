@@ -1,8 +1,10 @@
 
-import { useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Alert,
+  Animated,
+  BackHandler,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -66,10 +68,27 @@ function formatTime(seconds: number) {
     .join(':');
 }
 
+function formatRestTime(seconds: number) {
+  const minutes = Math.floor(seconds / 60);
+  const remainingSeconds = seconds % 60;
+
+  return `${String(minutes).padStart(2, '0')}:${String(remainingSeconds).padStart(2, '0')}`;
+}
+
 export default function StartTrainingScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { routines, workoutHistory, saveWorkout } = useWorkouts();
+
+  const {
+    routines,
+    workoutHistory,
+    saveWorkout,
+    activeWorkout,
+    updateActiveWorkout,
+    clearActiveWorkout,
+    restTimer,
+    updateRestTimer,
+  } = useWorkouts();
 
   const [selected, setSelected] = useState<Routine | null>(null);
   const [sessionExercises, setSessionExercises] = useState<SessionExercise[]>([]);
@@ -77,11 +96,86 @@ export default function StartTrainingScreen() {
   const [elapsed, setElapsed] = useState(0);
   const [newExercise, setNewExercise] = useState('');
 
-  // Track which values came from the previous workout.
   const [previousSetIds, setPreviousSetIds] = useState<string[]>([]);
   const [editedWeightIds, setEditedWeightIds] = useState<string[]>([]);
   const [editedRepIds, setEditedRepIds] = useState<string[]>([]);
 
+  const [notification, setNotification] = useState<{
+    title: string;
+    message: string;
+    buttonText: string;
+    secondaryButtonText?: string;
+    onConfirm?: () => void;
+  } | null>(null);
+
+  const backButtonScale = useRef(new Animated.Value(1)).current;
+  const backButtonOpacity = useRef(new Animated.Value(1)).current;
+
+  const animateBackPress = (pressed: boolean) => {
+    Animated.parallel([
+      Animated.spring(backButtonScale, {
+        toValue: pressed ? 0.94 : 1,
+        useNativeDriver: true,
+        speed: 30,
+        bounciness: 5,
+      }),
+      Animated.timing(backButtonOpacity, {
+        toValue: pressed ? 0.7 : 1,
+        duration: 120,
+        useNativeDriver: true,
+      }),
+    ]).start();
+  };
+
+  // Restore an existing workout when returning to this screen.
+  useEffect(() => {
+    if (!activeWorkout || selected) return;
+
+    const routine = routines.find(
+      item => item.id === activeWorkout.routineId
+    );
+
+    setSelected({
+      id: activeWorkout.routineId,
+      name: activeWorkout.routineName,
+      exercises: routine?.exercises ?? [],
+    });
+
+    setSessionExercises(activeWorkout.exercises);
+    setSessionStart(activeWorkout.startedAt);
+
+    setElapsed(
+      Math.floor((Date.now() - activeWorkout.startedAt) / 1000)
+    );
+
+    setPreviousSetIds(
+      activeWorkout.exercises.flatMap(exercise =>
+        exercise.sets.map(set => set.id)
+      )
+    );
+
+    setEditedWeightIds([]);
+    setEditedRepIds([]);
+  }, [activeWorkout, selected, routines]);
+
+  // Keep the active workout saved whenever its contents change.
+  useEffect(() => {
+    if (!selected || sessionStart === null) return;
+
+    updateActiveWorkout({
+      routineId: selected.id,
+      routineName: selected.name,
+      exercises: sessionExercises,
+      startedAt: sessionStart,
+    });
+  }, [
+    selected,
+    sessionExercises,
+    sessionStart,
+    updateActiveWorkout,
+  ]);
+
+  // Workout duration timer.
   useEffect(() => {
     if (sessionStart === null) return;
 
@@ -92,25 +186,125 @@ export default function StartTrainingScreen() {
     return () => clearInterval(interval);
   }, [sessionStart]);
 
+  // Leave the workout without cancelling it.
+  const leaveWorkout = () => {
+    if (selected && sessionStart !== null) {
+      updateActiveWorkout({
+        routineId: selected.id,
+        routineName: selected.name,
+        exercises: sessionExercises,
+        startedAt: sessionStart,
+      });
+    }
+
+    router.back();
+  };
+
+  // Handle Android's physical back button.
+  useFocusEffect(
+    useCallback(() => {
+      if (!selected) return;
+
+      const subscription = BackHandler.addEventListener(
+        'hardwareBackPress',
+        () => {
+          leaveWorkout();
+          return true;
+        }
+      );
+
+      return () => subscription.remove();
+    }, [selected, sessionExercises, sessionStart])
+  );
+
   const startWorkout = (routine: Routine) => {
     const session = createSession(routine, workoutHistory);
+
     const previousWorkout = workoutHistory.find(
       workout => workout.routineName === routine.name
     );
+
+    const startedAt = Date.now();
 
     setSelected(routine);
     setSessionExercises(session);
 
     setPreviousSetIds(
       previousWorkout
-        ? session.flatMap(exercise => exercise.sets.map(set => set.id))
+        ? session.flatMap(exercise =>
+            exercise.sets.map(set => set.id)
+          )
         : []
     );
 
     setEditedWeightIds([]);
     setEditedRepIds([]);
-    setSessionStart(Date.now());
+
+    setSessionStart(startedAt);
     setElapsed(0);
+
+    updateActiveWorkout({
+      routineId: routine.id,
+      routineName: routine.name,
+      exercises: session,
+      startedAt,
+    });
+  };
+
+  // Rest timer controls.
+  const startPauseRestTimer = () => {
+    if (restTimer.running) {
+      const remaining = restTimer.endTime
+        ? Math.max(
+            0,
+            Math.ceil((restTimer.endTime - Date.now()) / 1000)
+          )
+        : restTimer.remainingSeconds;
+
+      updateRestTimer({
+        ...restTimer,
+        remainingSeconds: remaining,
+        running: false,
+        endTime: null,
+        active: remaining > 0,
+      });
+
+      return;
+    }
+
+    if (restTimer.remainingSeconds <= 0) return;
+
+    updateRestTimer({
+      ...restTimer,
+      running: true,
+      endTime: Date.now() + restTimer.remainingSeconds * 1000,
+      active: true,
+    });
+  };
+
+  const addRestTime = () => {
+    const newSeconds = Math.max(0, restTimer.remainingSeconds + 30);
+
+    updateRestTimer({
+      ...restTimer,
+      remainingSeconds: newSeconds,
+      running: restTimer.running && newSeconds > 0,
+      endTime:
+        restTimer.running && newSeconds > 0
+          ? Date.now() + newSeconds * 1000
+          : null,
+      active: restTimer.active && newSeconds > 0,
+    });
+  };
+
+  const resetRestTimer = () => {
+    updateRestTimer({
+      remainingSeconds: restTimer.selectedPreset,
+      selectedPreset: restTimer.selectedPreset,
+      running: false,
+      endTime: null,
+      active: false,
+    });
   };
 
   const updateSet = (
@@ -179,28 +373,28 @@ export default function StartTrainingScreen() {
   };
 
   const removeExercise = (exerciseId: string) => {
-    Alert.alert(
-      'Remove exercise',
-      'Remove this exercise from the current workout?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Remove',
-          style: 'destructive',
-          onPress: () =>
-            setSessionExercises(current =>
-              current.filter(exercise => exercise.id !== exerciseId)
-            ),
-        },
-      ]
-    );
+    setNotification({
+      title: 'REMOVE EXERCISE?',
+      message: 'Remove this exercise from your current workout?',
+      buttonText: 'REMOVE',
+      secondaryButtonText: 'KEEP',
+      onConfirm: () => {
+        setSessionExercises(current =>
+          current.filter(exercise => exercise.id !== exerciseId)
+        );
+      },
+    });
   };
 
   const addSessionExercise = () => {
     const name = newExercise.trim();
 
     if (!name) {
-      Alert.alert('Missing exercise', 'Enter an exercise name first.');
+      setNotification({
+        title: 'MISSING EXERCISE',
+        message: 'Enter an exercise name before adding it to your workout.',
+        buttonText: 'GOT IT',
+      });
       return;
     }
 
@@ -210,9 +404,24 @@ export default function StartTrainingScreen() {
         id: Date.now().toString(),
         name,
         sets: [
-          { id: '1', weight: 0, reps: 10, completed: false },
-          { id: '2', weight: 0, reps: 10, completed: false },
-          { id: '3', weight: 0, reps: 10, completed: false },
+          {
+            id: `${Date.now()}-1`,
+            weight: 0,
+            reps: 10,
+            completed: false,
+          },
+          {
+            id: `${Date.now()}-2`,
+            weight: 0,
+            reps: 10,
+            completed: false,
+          },
+          {
+            id: `${Date.now()}-3`,
+            weight: 0,
+            reps: 10,
+            completed: false,
+          },
         ],
       },
     ]);
@@ -220,10 +429,35 @@ export default function StartTrainingScreen() {
     setNewExercise('');
   };
 
+  const cancelWorkout = () => {
+    setNotification({
+      title: 'CANCEL WORKOUT?',
+      message:
+        'Are you sure you want to cancel this workout? Your current progress will be discarded.',
+      buttonText: 'CANCEL WORKOUT',
+      secondaryButtonText: 'KEEP WORKING OUT',
+      onConfirm: () => {
+        clearActiveWorkout();
+
+        setSelected(null);
+        setSessionExercises([]);
+        setSessionStart(null);
+        setElapsed(0);
+
+        setPreviousSetIds([]);
+        setEditedWeightIds([]);
+        setEditedRepIds([]);
+
+        router.back();
+      },
+    });
+  };
+
   const finishWorkout = () => {
     if (!selected || sessionStart === null) return;
 
     const today = new Date();
+
     const date = [
       today.getFullYear(),
       String(today.getMonth() + 1).padStart(2, '0'),
@@ -240,194 +474,321 @@ export default function StartTrainingScreen() {
 
     saveWorkout(record);
 
-    Alert.alert('Workout completed', 'Your workout has been recorded.', [
-      {
-        text: 'OK',
-        onPress: () => router.replace('/'),
-      },
-    ]);
+    setNotification({
+      title: 'WORKOUT COMPLETED',
+      message: 'Your workout has been successfully recorded.',
+      buttonText: 'DONE',
+      onConfirm: () => router.replace('/'),
+    });
   };
 
   return (
-    <ScrollView
-      style={styles.container}
-      contentContainerStyle={[
-        styles.content,
-        {
-          paddingTop: insets.top + 15,
-          paddingBottom: insets.bottom + 35,
-        },
-      ]}
-      keyboardShouldPersistTaps="handled"
-    >
-      <Pressable
-        style={styles.backButton}
-        onPress={() => selected ? setSelected(null) : router.back()}
+    <>
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={[
+          styles.content,
+          {
+            paddingTop: insets.top + 15,
+            paddingBottom: insets.bottom + 35,
+          },
+        ]}
+        keyboardShouldPersistTaps="handled"
       >
-        <Text style={styles.backText}>
-          ‹  {selected ? 'CHANGE ROUTINE' : 'BACK'}
-        </Text>
-      </Pressable>
-
-      {!selected ? (
-        <>
-          <Text style={styles.title}>Start Training</Text>
-          <Text style={styles.subtitle}>Select a routine to begin.</Text>
-
-          {routines.map(routine => (
-            <Pressable
-              key={routine.id}
-              style={styles.routineCard}
-              onPress={() => startWorkout(routine)}
-            >
-              <View>
-                <Text style={styles.routineName}>{routine.name}</Text>
-                <Text style={styles.description}>
-                  {routine.exercises.length} exercises
-                </Text>
-              </View>
-              <Text style={styles.startText}>START  ›</Text>
-            </Pressable>
-          ))}
-
-          <Pressable
-            style={styles.createButton}
-            onPress={() => router.push('/create-routine')}
+        <Pressable
+          style={styles.backButton}
+          onPress={() => selected ? leaveWorkout() : router.back()}
+          onPressIn={() => animateBackPress(true)}
+          onPressOut={() => animateBackPress(false)}
+        >
+          <Animated.View
+            style={{
+              transform: [{ scale: backButtonScale }],
+              opacity: backButtonOpacity,
+            }}
           >
-            <Text style={styles.createText}>+  CREATE NEW ROUTINE</Text>
-          </Pressable>
-        </>
-      ) : (
-        <>
-          <Text style={styles.title}>{selected.name}</Text>
-          <Text style={styles.subtitle}>
-            Record your sets, reps, and weights.
-          </Text>
+            <Text style={styles.backText}>‹  BACK</Text>
+          </Animated.View>
+        </Pressable>
 
-          <View style={styles.timerCard}>
-            <Text style={styles.timerLabel}>WORKOUT DURATION</Text>
-            <Text style={styles.timer}>{formatTime(elapsed)}</Text>
-            <Text style={styles.timerStatus}>SESSION IN PROGRESS</Text>
-          </View>
+        {!selected ? (
+          <>
+            <Text style={styles.title}>Start Training</Text>
+            <Text style={styles.subtitle}>Select a routine to begin.</Text>
 
-          <View style={styles.exerciseHeader}>
-            <Text style={styles.sectionTitle}>EXERCISES</Text>
-            <Text style={styles.exerciseCount}>
-              {sessionExercises.length} TOTAL
-            </Text>
-          </View>
-
-          {sessionExercises.map((exercise, exerciseIndex) => (
-            <View key={exercise.id} style={styles.exerciseCard}>
-              <View style={styles.exerciseTop}>
-                <View style={styles.exerciseTitleContainer}>
-                  <Text style={styles.exerciseNumber}>
-                    {String(exerciseIndex + 1).padStart(2, '0')}
+            {routines.map(routine => (
+              <Pressable
+                key={routine.id}
+                style={styles.routineCard}
+                onPress={() => startWorkout(routine)}
+              >
+                <View>
+                  <Text style={styles.routineName}>{routine.name}</Text>
+                  <Text style={styles.description}>
+                    {routine.exercises.length} exercises
                   </Text>
-                  <Text style={styles.exerciseName}>{exercise.name}</Text>
                 </View>
 
+                <Text style={styles.startText}>START  ›</Text>
+              </Pressable>
+            ))}
+
+            <Pressable
+              style={styles.createButton}
+              onPress={() => router.push('/create-routine')}
+            >
+              <Text style={styles.createText}>+  CREATE NEW ROUTINE</Text>
+            </Pressable>
+          </>
+        ) : (
+          <>
+            <Text style={styles.title}>{selected.name}</Text>
+
+            <Text style={styles.subtitle}>
+              Record your sets, reps, and weights.
+            </Text>
+
+            <View style={styles.timerCard}>
+              <Text style={styles.timerLabel}>WORKOUT DURATION</Text>
+              <Text style={styles.timer}>{formatTime(elapsed)}</Text>
+              <Text style={styles.timerStatus}>SESSION IN PROGRESS</Text>
+            </View>
+
+            {/* Rest Timer inside the active workout */}
+            <View style={styles.restTimerCard}>
+              <View style={styles.restTimerHeader}>
+                <View>
+                  <Text style={styles.restTimerLabel}>REST TIMER</Text>
+                  <Text style={styles.restTimerSubtitle}>
+                    {restTimer.running
+                      ? 'REST IN PROGRESS'
+                      : restTimer.active
+                        ? 'TIMER PAUSED'
+                        : 'READY WHEN YOU ARE'}
+                  </Text>
+                </View>
+
+                <Text style={styles.restTimerValue}>
+                  {formatRestTime(restTimer.remainingSeconds)}
+                </Text>
+              </View>
+
+              <View style={styles.restTimerControls}>
                 <Pressable
-                  style={styles.removeExerciseButton}
-                  onPress={() => removeExercise(exercise.id)}
+                  style={styles.restMainButton}
+                  onPress={startPauseRestTimer}
+                  disabled={
+                    restTimer.remainingSeconds <= 0 && !restTimer.running
+                  }
                 >
-                  <Text style={styles.removeExerciseText}>REMOVE</Text>
+                  <Text style={styles.restMainButtonText}>
+                    {restTimer.running ? 'PAUSE' : 'START REST'}
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  style={styles.restSecondaryButton}
+                  onPress={addRestTime}
+                >
+                  <Text style={styles.restSecondaryText}>+30 SEC</Text>
+                </Pressable>
+
+                <Pressable
+                  style={styles.restSecondaryButton}
+                  onPress={resetRestTimer}
+                >
+                  <Text style={styles.restSecondaryText}>RESET</Text>
                 </Pressable>
               </View>
 
-              <View style={styles.columnLabels}>
-                <Text style={styles.columnLabel}>SET</Text>
-                <Text style={styles.columnLabel}>WEIGHT (KG)</Text>
-                <Text style={styles.columnLabel}>REPS</Text>
-                <Text style={styles.columnLabel}> </Text>
-              </View>
+              <Text style={styles.restTimerHint}>
+                Your rest timer continues when you leave this screen.
+              </Text>
+            </View>
 
-              {exercise.sets.map((set, index) => (
-                <View key={set.id} style={styles.setRow}>
-                  <Text style={styles.setNumber}>{index + 1}</Text>
+            <View style={styles.exerciseHeader}>
+              <Text style={styles.sectionTitle}>EXERCISES</Text>
+              <Text style={styles.exerciseCount}>
+                {sessionExercises.length} TOTAL
+              </Text>
+            </View>
 
-                  <TextInput
-                    style={[
-                      styles.setInput,
-                      previousSetIds.includes(set.id) &&
-                      !editedWeightIds.includes(set.id) &&
-                      styles.previousValue,
-                    ]}
-                    keyboardType="decimal-pad"
-                    placeholder="0"
-                    placeholderTextColor="#929B9C"
-                    value={set.weight === 0 ? '' : String(set.weight)}
-                    onChangeText={value =>
-                      updateSet(exercise.id, set.id, {
-                        weight: Math.max(0, parseFloat(value) || 0),
-                      })
-                    }
-                  />
+            {sessionExercises.map((exercise, exerciseIndex) => (
+              <View key={exercise.id} style={styles.exerciseCard}>
+                <View style={styles.exerciseTop}>
+                  <View style={styles.exerciseTitleContainer}>
+                    <Text style={styles.exerciseNumber}>
+                      {String(exerciseIndex + 1).padStart(2, '0')}
+                    </Text>
 
-                  <TextInput
-                    style={[
-                      styles.setInput,
-                      previousSetIds.includes(set.id) &&
-                      !editedRepIds.includes(set.id) &&
-                      styles.previousValue,
-                    ]}
-                    keyboardType="number-pad"
-                    value={String(set.reps)}
-                    onChangeText={value =>
-                      updateSet(exercise.id, set.id, {
-                        reps: Math.max(0, parseInt(value, 10) || 0),
-                      })
-                    }
-                  />
+                    <Text style={styles.exerciseName}>
+                      {exercise.name}
+                    </Text>
+                  </View>
 
                   <Pressable
-                    style={styles.removeSetButton}
-                    onPress={() => removeSet(exercise.id, set.id)}
+                    style={styles.removeExerciseButton}
+                    onPress={() => removeExercise(exercise.id)}
                   >
-                    <Text style={styles.removeSetText}>×</Text>
+                    <Text style={styles.removeExerciseText}>REMOVE</Text>
                   </Pressable>
                 </View>
-              ))}
+
+                <View style={styles.columnLabels}>
+                  <Text style={styles.columnLabel}>SET</Text>
+                  <Text style={styles.columnLabel}>WEIGHT (KG)</Text>
+                  <Text style={styles.columnLabel}>REPS</Text>
+                  <Text style={styles.columnLabel}> </Text>
+                </View>
+
+                {exercise.sets.map((set, index) => (
+                  <View key={set.id} style={styles.setRow}>
+                    <Text style={styles.setNumber}>{index + 1}</Text>
+
+                    <TextInput
+                      style={[
+                        styles.setInput,
+                        previousSetIds.includes(set.id) &&
+                        !editedWeightIds.includes(set.id) &&
+                        styles.previousValue,
+                      ]}
+                      keyboardType="decimal-pad"
+                      placeholder="0"
+                      placeholderTextColor="#929B9C"
+                      value={set.weight === 0 ? '' : String(set.weight)}
+                      onChangeText={value =>
+                        updateSet(exercise.id, set.id, {
+                          weight: Math.max(0, parseFloat(value) || 0),
+                        })
+                      }
+                    />
+
+                    <TextInput
+                      style={[
+                        styles.setInput,
+                        previousSetIds.includes(set.id) &&
+                        !editedRepIds.includes(set.id) &&
+                        styles.previousValue,
+                      ]}
+                      keyboardType="number-pad"
+                      value={String(set.reps)}
+                      onChangeText={value =>
+                        updateSet(exercise.id, set.id, {
+                          reps: Math.max(0, parseInt(value, 10) || 0),
+                        })
+                      }
+                    />
+
+                    <Pressable
+                      style={styles.removeSetButton}
+                      onPress={() => removeSet(exercise.id, set.id)}
+                    >
+                      <Text style={styles.removeSetText}>×</Text>
+                    </Pressable>
+                  </View>
+                ))}
+
+                <Pressable
+                  style={styles.addSetButton}
+                  onPress={() => addSet(exercise.id)}
+                >
+                  <Text style={styles.addSetText}>+ ADD SET</Text>
+                </Pressable>
+              </View>
+            ))}
+
+            <View style={styles.addExerciseCard}>
+              <Text style={styles.sectionTitle}>ADD EXERCISE</Text>
+
+              <TextInput
+                style={styles.input}
+                placeholder="Exercise name"
+                placeholderTextColor="#929B9C"
+                value={newExercise}
+                onChangeText={setNewExercise}
+              />
 
               <Pressable
-                style={styles.addSetButton}
-                onPress={() => addSet(exercise.id)}
+                style={styles.addExerciseButton}
+                onPress={addSessionExercise}
               >
-                <Text style={styles.addSetText}>+ ADD SET</Text>
+                <Text style={styles.addExerciseText}>
+                  +  ADD EXERCISE
+                </Text>
               </Pressable>
             </View>
-          ))}
-
-          <View style={styles.addExerciseCard}>
-            <Text style={styles.sectionTitle}>ADD EXERCISE</Text>
-
-            <TextInput
-              style={styles.input}
-              placeholder="Exercise name"
-              placeholderTextColor="#929B9C"
-              value={newExercise}
-              onChangeText={setNewExercise}
-            />
 
             <Pressable
-              style={styles.addExerciseButton}
-              onPress={addSessionExercise}
+              style={styles.finishButton}
+              onPress={finishWorkout}
             >
-              <Text style={styles.addExerciseText}>+  ADD EXERCISE</Text>
+              <Text style={styles.finishText}>FINISH WORKOUT</Text>
             </Pressable>
+
+            <Pressable
+              style={styles.cancelWorkoutButton}
+              onPress={cancelWorkout}
+            >
+              <Text style={styles.cancelWorkoutText}>
+                CANCEL WORKOUT
+              </Text>
+            </Pressable>
+          </>
+        )}
+
+        <View style={{ height: 35 }} />
+      </ScrollView>
+
+      <Modal
+        visible={notification !== null}
+        transparent
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={() => setNotification(null)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.notificationCard}>
+            <View style={styles.notificationAccent} />
+
+            <Text style={styles.notificationEyebrow}>
+              HYPERTROPHY
+            </Text>
+
+            <Text style={styles.notificationTitle}>
+              {notification?.title}
+            </Text>
+
+            <Text style={styles.notificationMessage}>
+              {notification?.message}
+            </Text>
+
+            <Pressable
+              style={styles.notificationButton}
+              onPress={() => {
+                const action = notification?.onConfirm;
+                setNotification(null);
+                action?.();
+              }}
+            >
+              <Text style={styles.notificationButtonText}>
+                {notification?.buttonText}
+              </Text>
+            </Pressable>
+
+            {notification?.secondaryButtonText && (
+              <Pressable
+                style={styles.notificationSecondaryButton}
+                onPress={() => setNotification(null)}
+              >
+                <Text style={styles.notificationSecondaryText}>
+                  {notification.secondaryButtonText}
+                </Text>
+              </Pressable>
+            )}
           </View>
-
-          <Pressable
-            style={styles.finishButton}
-            onPress={finishWorkout}
-          >
-            <Text style={styles.finishText}>FINISH WORKOUT</Text>
-          </Pressable>
-        </>
-      )}
-
-      <View style={{ height: 35 }} />
-    </ScrollView>
+        </View>
+      </Modal>
+    </>
   );
 }
 
@@ -516,7 +877,7 @@ const styles = StyleSheet.create({
     borderRadius: 5,
     padding: 20,
     alignItems: 'center',
-    marginBottom: 28,
+    marginBottom: 14,
   },
   timerLabel: {
     color: '#929B9C',
@@ -540,6 +901,85 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     fontFamily: 'Roboto',
   },
+
+  // Rest timer styles.
+  restTimerCard: {
+    backgroundColor: '#293233',
+    borderWidth: 1,
+    borderColor: '#465051',
+    borderRadius: 5,
+    padding: 16,
+    marginBottom: 28,
+  },
+  restTimerHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  restTimerLabel: {
+    color: '#F2F4F4',
+    fontSize: 12,
+    fontWeight: 'bold',
+    letterSpacing: 1.2,
+    fontFamily: 'Roboto',
+  },
+  restTimerSubtitle: {
+    color: '#929B9C',
+    fontSize: 9,
+    letterSpacing: 1,
+    marginTop: 6,
+    fontFamily: 'Roboto',
+  },
+  restTimerValue: {
+    color: '#EF4444',
+    fontSize: 29,
+    fontWeight: 'bold',
+    fontVariant: ['tabular-nums'],
+    fontFamily: 'Roboto',
+  },
+  restTimerControls: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 16,
+  },
+  restMainButton: {
+    flex: 1,
+    backgroundColor: '#EF4444',
+    paddingVertical: 13,
+    borderRadius: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  restMainButtonText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: 'bold',
+    letterSpacing: 0.7,
+    fontFamily: 'Roboto',
+  },
+  restSecondaryButton: {
+    backgroundColor: '#202829',
+    borderWidth: 1,
+    borderColor: '#465051',
+    paddingHorizontal: 12,
+    paddingVertical: 13,
+    borderRadius: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  restSecondaryText: {
+    color: '#F2F4F4',
+    fontSize: 9,
+    fontWeight: 'bold',
+    fontFamily: 'Roboto',
+  },
+  restTimerHint: {
+    color: '#929B9C',
+    fontSize: 10,
+    marginTop: 12,
+    fontFamily: 'Roboto',
+  },
+
   exerciseHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -717,6 +1157,94 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontWeight: 'bold',
     fontSize: 12,
+    letterSpacing: 1,
+    fontFamily: 'Roboto',
+  },
+  cancelWorkoutButton: {
+    backgroundColor: '#293233',
+    borderWidth: 1,
+    borderColor: '#744444',
+    padding: 15,
+    borderRadius: 5,
+    alignItems: 'center',
+    marginTop: 10,
+  },
+  cancelWorkoutText: {
+    color: '#EF7777',
+    fontWeight: 'bold',
+    fontSize: 11,
+    letterSpacing: 1,
+    fontFamily: 'Roboto',
+  },
+
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.75)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 25,
+  },
+  notificationCard: {
+    width: '100%',
+    backgroundColor: '#293233',
+    borderWidth: 1,
+    borderColor: '#465051',
+    borderRadius: 7,
+    padding: 24,
+    overflow: 'hidden',
+  },
+  notificationAccent: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 3,
+    backgroundColor: '#EF4444',
+  },
+  notificationEyebrow: {
+    color: '#929B9C',
+    fontSize: 9,
+    letterSpacing: 2,
+    fontWeight: 'bold',
+    marginBottom: 12,
+    fontFamily: 'Roboto',
+  },
+  notificationTitle: {
+    color: '#F2F4F4',
+    fontSize: 21,
+    fontWeight: 'bold',
+    marginBottom: 10,
+    fontFamily: 'Roboto',
+  },
+  notificationMessage: {
+    color: '#AAB3B3',
+    fontSize: 13,
+    lineHeight: 20,
+    marginBottom: 22,
+    fontFamily: 'Roboto',
+  },
+  notificationButton: {
+    backgroundColor: '#EF4444',
+    padding: 14,
+    borderRadius: 4,
+    alignItems: 'center',
+  },
+  notificationButtonText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: 'bold',
+    letterSpacing: 1,
+    fontFamily: 'Roboto',
+  },
+  notificationSecondaryButton: {
+    padding: 13,
+    alignItems: 'center',
+    marginTop: 5,
+  },
+  notificationSecondaryText: {
+    color: '#929B9C',
+    fontSize: 10,
+    fontWeight: 'bold',
     letterSpacing: 1,
     fontFamily: 'Roboto',
   },
