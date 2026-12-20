@@ -15,7 +15,12 @@ const RED = '#EF4444';
 export default function HomeScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { completedDates, workoutHistory } = useWorkouts();
+
+  const {
+    completedDates,
+    workoutHistory,
+    activeWorkout,
+  } = useWorkouts();
 
   const today = new Date();
   const year = today.getFullYear();
@@ -37,11 +42,37 @@ export default function HomeScreen() {
     return `${minutes}m ${remainingSeconds}s`;
   };
 
+  const getWorkoutStats = (workout: typeof workoutHistory[number]) => {
+    const completedExercises = workout.exercises.filter(exercise =>
+      exercise.sets.some(set => set.completed)
+    );
+
+    const completedSets = workout.exercises.flatMap(exercise =>
+      exercise.sets.filter(set => set.completed)
+    );
+
+    const totalVolume = completedSets.reduce(
+      (total, set) => total + set.weight * set.reps,
+      0
+    );
+
+    return {
+      exercises: completedExercises.length,
+      sets: completedSets.length,
+      volume: totalVolume,
+    };
+  };
+
+  const formatVolume = (volume: number) =>
+    volume.toLocaleString(undefined, {
+      maximumFractionDigits: 1,
+    });
+
   return (
     <ScrollView
       style={styles.container}
       contentContainerStyle={{
-        paddingTop: insets.top,
+        paddingTop: insets.top + (activeWorkout ? 67 : 0),
         paddingBottom: 25,
       }}
       showsVerticalScrollIndicator={false}
@@ -51,13 +82,6 @@ export default function HomeScreen() {
           <Text style={styles.logo}>HYPERTROPHY</Text>
           <Text style={styles.subtitle}>WORKOUT TRACKER</Text>
         </View>
-
-        <Pressable
-          style={({ pressed }) => pressed && styles.pressed}
-          onPress={() => router.push('/explore')}
-        >
-          <Text style={styles.settings}>SETTINGS</Text>
-        </Pressable>
       </View>
 
       {/* DASHBOARD */}
@@ -89,7 +113,9 @@ export default function HomeScreen() {
               onPress={() => router.push('/create-routine')}
             >
               <Text style={styles.actionTitle}>Create Routine</Text>
-              <Text style={styles.actionDescription}>Build a new routine</Text>
+              <Text style={styles.actionDescription}>
+                Build a new routine
+              </Text>
             </Pressable>
 
             <Pressable
@@ -100,7 +126,9 @@ export default function HomeScreen() {
               onPress={() => router.push('/timer')}
             >
               <Text style={styles.actionTitle}>Rest Timer</Text>
-              <Text style={styles.actionDescription}>Manage rest periods</Text>
+              <Text style={styles.actionDescription}>
+                Manage rest periods
+              </Text>
             </Pressable>
           </View>
         </View>
@@ -162,10 +190,12 @@ export default function HomeScreen() {
               <View style={[styles.legendDot, { backgroundColor: RED }]} />
               <Text style={styles.legendText}>Workout</Text>
             </View>
+
             <View style={styles.legendItem}>
               <View style={[styles.legendDot, { backgroundColor: '#444444' }]} />
               <Text style={styles.legendText}>Rest day</Text>
             </View>
+
             <View style={styles.legendItem}>
               <View
                 style={[
@@ -181,43 +211,78 @@ export default function HomeScreen() {
 
       {/* RECENT WORKOUTS */}
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>RECENT WORKOUTS</Text>
+        <View style={styles.historyHeader}>
+          <Text style={styles.sectionTitle}>RECENT WORKOUTS</Text>
+
+          {workoutHistory.length > 0 && (
+            <Pressable
+              onPress={() => router.push('/workout-history')}
+              style={({ pressed }) => [
+                styles.viewAllButton,
+                pressed && { opacity: 0.6 },
+              ]}
+            >
+              <Text style={styles.viewAllText}>VIEW ALL</Text>
+              <Text style={styles.viewAllArrow}>›</Text>
+            </Pressable>
+          )}
+        </View>
 
         {workoutHistory.length === 0 ? (
           <View style={styles.sectionCard}>
             <Text style={styles.cardLabel}>HISTORY</Text>
-            <Text style={styles.emptyText}>No completed workouts yet.</Text>
+            <Text style={styles.emptyText}>
+              No completed workouts yet.
+            </Text>
           </View>
         ) : (
-          workoutHistory.slice(0, 5).map(workout => (
-            <View key={workout.id} style={styles.historyCard}>
-              <Text style={styles.cardLabel}>WORKOUT HISTORY</Text>
+          workoutHistory.slice(0, 3).map(workout => {
+            const stats = getWorkoutStats(workout);
 
-              <View style={styles.historyHeader}>
-                <View>
-                  <Text style={styles.historyText}>
-                    {workout.routineName}
-                  </Text>
-                  <Text style={styles.historyDate}>
-                    {workout.date} · {formatDuration(workout.duration)}
-                  </Text>
+            return (
+              <View key={workout.id} style={styles.historyCard}>
+                <View style={styles.historyTopRow}>
+                  <Text style={styles.cardLabel}>WORKOUT SUMMARY</Text>
+
+                  <View style={styles.completedBadge}>
+                    <View style={styles.completedDot} />
+                    <Text style={styles.completedText}>COMPLETED</Text>
+                  </View>
                 </View>
-                <View style={styles.historyIndicator} />
-              </View>
 
-              {workout.exercises.map(exercise => (
-                <View key={exercise.id} style={styles.exerciseHistory}>
-                  <Text style={styles.exerciseName}>{exercise.name}</Text>
+                <Text style={styles.historyText}>
+                  {workout.routineName}
+                </Text>
 
-                  {exercise.sets.map((set, index) => (
-                    <Text key={set.id} style={styles.setText}>
-                      Set {index + 1}: {set.weight} kg × {set.reps} reps
+                <Text style={styles.historyDate}>
+                  {workout.date}  ·  {formatDuration(workout.duration)}
+                </Text>
+
+                <View style={styles.statsRow}>
+                  <View style={styles.statItem}>
+                    <Text style={styles.statValue}>{stats.exercises}</Text>
+                    <Text style={styles.statLabel}>EXERCISES</Text>
+                  </View>
+
+                  <View style={styles.statDivider} />
+
+                  <View style={styles.statItem}>
+                    <Text style={styles.statValue}>{stats.sets}</Text>
+                    <Text style={styles.statLabel}>SETS</Text>
+                  </View>
+
+                  <View style={styles.statDivider} />
+
+                  <View style={styles.statItem}>
+                    <Text style={styles.statValue}>
+                      {formatVolume(stats.volume)}
                     </Text>
-                  ))}
+                    <Text style={styles.statLabel}>TOTAL KG</Text>
+                  </View>
                 </View>
-              ))}
-            </View>
-          ))
+              </View>
+            );
+          })
         )}
       </View>
 
@@ -252,38 +317,6 @@ const styles = StyleSheet.create({
     fontSize: 9,
     letterSpacing: 2.5,
     marginTop: 3,
-    fontFamily: 'Roboto',
-  },
-  settings: {
-    color: '#B9C0C0',
-    fontSize: 11,
-    letterSpacing: 1,
-    fontWeight: 'bold',
-    fontFamily: 'Roboto',
-  },
-
-  welcome: {
-    paddingHorizontal: 22,
-    marginTop: 12,
-    marginBottom: 28,
-  },
-  eyebrow: {
-    color: '#929B9C',
-    fontSize: 10,
-    letterSpacing: 2,
-    fontFamily: 'Roboto',
-  },
-  pageTitle: {
-    color: '#F2F4F4',
-    fontSize: 31,
-    fontWeight: '400',
-    marginTop: 10,
-    fontFamily: 'Roboto',
-  },
-  welcomeSubtitle: {
-    color: '#929B9C',
-    fontSize: 13,
-    marginTop: 5,
     fontFamily: 'Roboto',
   },
 
@@ -427,54 +460,110 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontFamily: 'Roboto',
   },
-  historyCard: {
-    backgroundColor: '#293233',
-    borderWidth: 1,
-    borderColor: '#465051',
-    padding: 20,
-    borderRadius: 5,
-    marginBottom: 12,
-  },
+
   historyHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
   },
+  viewAllButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginBottom: 14,
+  },
+  viewAllText: {
+    color: RED,
+    fontSize: 10,
+    fontWeight: 'bold',
+    letterSpacing: 1,
+    fontFamily: 'Roboto',
+  },
+  viewAllArrow: {
+    color: RED,
+    fontSize: 20,
+    marginTop: -2,
+  },
+
+  historyCard: {
+    backgroundColor: '#293233',
+    borderWidth: 1,
+    borderColor: '#465051',
+    padding: 18,
+    borderRadius: 7,
+    marginBottom: 12,
+  },
+  historyTopRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  completedBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#382728',
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 4,
+    marginBottom: 14,
+  },
+  completedDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: RED,
+  },
+  completedText: {
+    color: '#F08080',
+    fontSize: 9,
+    fontWeight: 'bold',
+    letterSpacing: 0.8,
+    fontFamily: 'Roboto',
+  },
   historyText: {
     color: '#F2F4F4',
-    fontSize: 14,
+    fontSize: 17,
     fontWeight: 'bold',
     fontFamily: 'Roboto',
   },
   historyDate: {
     color: '#929B9C',
     fontSize: 12,
+    marginTop: 6,
+    fontFamily: 'Roboto',
+  },
+
+  statsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#202829',
+    borderRadius: 5,
+    paddingVertical: 14,
+    paddingHorizontal: 8,
+    marginTop: 17,
+    marginBottom: 13,
+  },
+  statItem: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  statValue: {
+    color: '#F2F4F4',
+    fontSize: 16,
+    fontWeight: 'bold',
+    fontFamily: 'Roboto',
+  },
+  statLabel: {
+    color: '#929B9C',
+    fontSize: 8,
+    letterSpacing: 0.8,
     marginTop: 5,
     fontFamily: 'Roboto',
   },
-  historyIndicator: {
-    width: 5,
-    height: 30,
-    backgroundColor: RED,
-    borderRadius: 2,
-  },
-  exerciseHistory: {
-    borderTopWidth: 1,
-    borderTopColor: '#465051',
-    marginTop: 13,
-    paddingTop: 10,
-  },
-  exerciseName: {
-    color: '#F2F4F4',
-    fontSize: 13,
-    fontWeight: 'bold',
-    marginBottom: 5,
-    fontFamily: 'Roboto',
-  },
-  setText: {
-    color: '#929B9C',
-    fontSize: 12,
-    marginTop: 3,
-    fontFamily: 'Roboto',
+  statDivider: {
+    width: 1,
+    height: 28,
+    backgroundColor: '#465051',
   },
 });

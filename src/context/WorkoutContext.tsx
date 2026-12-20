@@ -2,6 +2,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useState,
@@ -41,11 +42,28 @@ export type WorkoutRecord = {
   exercises: SessionExercise[];
 };
 
+export type ActiveWorkout = {
+  routineId: string;
+  routineName: string;
+  exercises: SessionExercise[];
+  startedAt: number;
+};
+
+export type RestTimer = {
+  remainingSeconds: number;
+  selectedPreset: number;
+  running: boolean;
+  endTime: number | null;
+  active: boolean;
+};
+
 type WorkoutContextType = {
   routines: Routine[];
   completedDates: string[];
   workoutHistory: WorkoutRecord[];
-  addRoutine: (name: string) => void;
+  activeWorkout: ActiveWorkout | null;
+  restTimer: RestTimer;
+  addRoutine: (name: string, exercises?: Exercise[]) => void;
   addExercise: (
     routineId: string,
     name: string,
@@ -59,9 +77,21 @@ type WorkoutContextType = {
   ) => void;
   completeWorkout: () => void;
   saveWorkout: (record: WorkoutRecord) => void;
+  updateActiveWorkout: (workout: ActiveWorkout) => void;
+  clearActiveWorkout: () => void;
+  updateRestTimer: (timer: RestTimer) => void;
+  clearRestTimer: () => void;
 };
 
 const STORAGE_KEY = '@hypertrophy_workout_data';
+
+const DEFAULT_REST_TIMER: RestTimer = {
+  remainingSeconds: 60,
+  selectedPreset: 60,
+  running: false,
+  endTime: null,
+  active: false,
+};
 
 const WorkoutContext = createContext<WorkoutContextType | null>(null);
 
@@ -74,9 +104,10 @@ export function WorkoutProvider({ children }: { children: React.ReactNode }) {
 
   const [completedDates, setCompletedDates] = useState<string[]>([]);
   const [workoutHistory, setWorkoutHistory] = useState<WorkoutRecord[]>([]);
+  const [activeWorkout, setActiveWorkout] = useState<ActiveWorkout | null>(null);
+  const [restTimer, setRestTimer] = useState<RestTimer>(DEFAULT_REST_TIMER);
   const [isLoaded, setIsLoaded] = useState(false);
 
-  // Load saved data when the app starts.
   useEffect(() => {
     let mounted = true;
 
@@ -98,13 +129,24 @@ export function WorkoutProvider({ children }: { children: React.ReactNode }) {
           if (Array.isArray(parsedData.workoutHistory)) {
             setWorkoutHistory(parsedData.workoutHistory);
           }
-        }
 
-        if (mounted) {
-          setIsLoaded(true);
+          if (parsedData.activeWorkout) {
+            setActiveWorkout(parsedData.activeWorkout);
+          }
+
+          if (parsedData.restTimer) {
+            setRestTimer({
+              ...DEFAULT_REST_TIMER,
+              ...parsedData.restTimer,
+            });
+          }
         }
       } catch (error) {
         console.error('Failed to load workout data:', error);
+      } finally {
+        if (mounted) {
+          setIsLoaded(true);
+        }
       }
     };
 
@@ -115,7 +157,6 @@ export function WorkoutProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  // Save data whenever routines, dates, or history change.
   useEffect(() => {
     if (!isLoaded) return;
 
@@ -125,6 +166,8 @@ export function WorkoutProvider({ children }: { children: React.ReactNode }) {
           routines,
           completedDates,
           workoutHistory,
+          activeWorkout,
+          restTimer,
         });
 
         await AsyncStorage.setItem(STORAGE_KEY, data);
@@ -134,15 +177,22 @@ export function WorkoutProvider({ children }: { children: React.ReactNode }) {
     };
 
     saveData();
-  }, [routines, completedDates, workoutHistory, isLoaded]);
+  }, [
+    routines,
+    completedDates,
+    workoutHistory,
+    activeWorkout,
+    restTimer,
+    isLoaded,
+  ]);
 
-  const addRoutine = (name: string) => {
+  const addRoutine = (name: string, exercises: Exercise[] = []) => {
     setRoutines(current => [
       ...current,
       {
         id: Date.now().toString(),
         name,
-        exercises: [],
+        exercises: exercises.map(exercise => ({ ...exercise })),
       },
     ]);
   };
@@ -203,7 +253,26 @@ export function WorkoutProvider({ children }: { children: React.ReactNode }) {
   const saveWorkout = (record: WorkoutRecord) => {
     setWorkoutHistory(current => [record, ...current]);
     completeWorkout();
+    setActiveWorkout(null);
   };
+
+  const updateActiveWorkout = useCallback((workout: ActiveWorkout) => {
+    setActiveWorkout(workout);
+  }, []);
+
+  const clearActiveWorkout = useCallback(() => {
+    setActiveWorkout(null);
+  }, []);
+
+  const updateRestTimer = useCallback((timer: RestTimer) => {
+    setRestTimer(timer);
+  }, []);
+
+  const clearRestTimer = useCallback(() => {
+    setRestTimer({
+      ...DEFAULT_REST_TIMER,
+    });
+  }, []);
 
   return (
     <WorkoutContext.Provider
@@ -211,11 +280,17 @@ export function WorkoutProvider({ children }: { children: React.ReactNode }) {
         routines,
         completedDates,
         workoutHistory,
+        activeWorkout,
+        restTimer,
         addRoutine,
         addExercise,
         updateRoutine,
         completeWorkout,
         saveWorkout,
+        updateActiveWorkout,
+        clearActiveWorkout,
+        updateRestTimer,
+        clearRestTimer,
       }}
     >
       {children}
