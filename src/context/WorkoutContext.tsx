@@ -8,6 +8,8 @@ import React, {
   useState,
 } from 'react';
 
+export type WeightUnit = 'kg' | 'lbs';
+
 export type Exercise = {
   id: string;
   name: string;
@@ -63,6 +65,8 @@ type WorkoutContextType = {
   workoutHistory: WorkoutRecord[];
   activeWorkout: ActiveWorkout | null;
   restTimer: RestTimer;
+  weightUnit: WeightUnit;
+  updateWeightUnit: (unit: WeightUnit) => void;
   addRoutine: (name: string, exercises?: Exercise[]) => void;
   addExercise: (
     routineId: string,
@@ -75,8 +79,11 @@ type WorkoutContextType = {
     name: string,
     exercises: Exercise[]
   ) => void;
+  deleteRoutine: (routineId: string) => void;
   completeWorkout: () => void;
   saveWorkout: (record: WorkoutRecord) => void;
+  deleteWorkout: (workoutId: string) => void;
+  clearWorkoutHistory: () => void;
   updateActiveWorkout: (workout: ActiveWorkout) => void;
   clearActiveWorkout: () => void;
   updateRestTimer: (timer: RestTimer) => void;
@@ -106,6 +113,7 @@ export function WorkoutProvider({ children }: { children: React.ReactNode }) {
   const [workoutHistory, setWorkoutHistory] = useState<WorkoutRecord[]>([]);
   const [activeWorkout, setActiveWorkout] = useState<ActiveWorkout | null>(null);
   const [restTimer, setRestTimer] = useState<RestTimer>(DEFAULT_REST_TIMER);
+  const [weightUnit, setWeightUnit] = useState<WeightUnit>('kg');
   const [isLoaded, setIsLoaded] = useState(false);
 
   useEffect(() => {
@@ -140,6 +148,10 @@ export function WorkoutProvider({ children }: { children: React.ReactNode }) {
               ...parsedData.restTimer,
             });
           }
+
+          if (parsedData.weightUnit === 'kg' || parsedData.weightUnit === 'lbs') {
+            setWeightUnit(parsedData.weightUnit);
+          }
         }
       } catch (error) {
         console.error('Failed to load workout data:', error);
@@ -168,6 +180,7 @@ export function WorkoutProvider({ children }: { children: React.ReactNode }) {
           workoutHistory,
           activeWorkout,
           restTimer,
+          weightUnit,
         });
 
         await AsyncStorage.setItem(STORAGE_KEY, data);
@@ -183,8 +196,13 @@ export function WorkoutProvider({ children }: { children: React.ReactNode }) {
     workoutHistory,
     activeWorkout,
     restTimer,
+    weightUnit,
     isLoaded,
   ]);
+
+  const updateWeightUnit = useCallback((unit: WeightUnit) => {
+    setWeightUnit(unit);
+  }, []);
 
   const addRoutine = (name: string, exercises: Exercise[] = []) => {
     setRoutines(current => [
@@ -237,6 +255,12 @@ export function WorkoutProvider({ children }: { children: React.ReactNode }) {
     );
   };
 
+  const deleteRoutine = (routineId: string) => {
+    setRoutines(current =>
+      current.filter(routine => routine.id !== routineId)
+    );
+  };
+
   const completeWorkout = () => {
     const today = new Date();
     const dateKey = [
@@ -254,6 +278,16 @@ export function WorkoutProvider({ children }: { children: React.ReactNode }) {
     setWorkoutHistory(current => [record, ...current]);
     completeWorkout();
     setActiveWorkout(null);
+  };
+
+  const deleteWorkout = (workoutId: string) => {
+    setWorkoutHistory(current =>
+      current.filter(workout => workout.id !== workoutId)
+    );
+  };
+
+  const clearWorkoutHistory = () => {
+    setWorkoutHistory([]);
   };
 
   const updateActiveWorkout = useCallback((workout: ActiveWorkout) => {
@@ -282,11 +316,16 @@ export function WorkoutProvider({ children }: { children: React.ReactNode }) {
         workoutHistory,
         activeWorkout,
         restTimer,
+        weightUnit,
+        updateWeightUnit,
         addRoutine,
         addExercise,
         updateRoutine,
+        deleteRoutine,
         completeWorkout,
         saveWorkout,
+        deleteWorkout,
+        clearWorkoutHistory,
         updateActiveWorkout,
         clearActiveWorkout,
         updateRestTimer,

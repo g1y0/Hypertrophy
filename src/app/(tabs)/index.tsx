@@ -1,5 +1,8 @@
 
+import { Ionicons } from '@expo/vector-icons';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useRouter } from 'expo-router';
+import { useEffect, useState } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -11,16 +14,88 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useWorkouts } from '../../context/WorkoutContext';
 
 const RED = '#EF4444';
+const STREAK_STORAGE_KEY = '@hypertrophy/app_streak';
+
+const getDateKey = (date: Date) =>
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 
 export default function HomeScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
 
+  const [streak, setStreak] = useState(0);
+  const [showStreakInfo, setShowStreakInfo] = useState(false);
+
   const {
     completedDates,
-    workoutHistory,
     activeWorkout,
   } = useWorkouts();
+
+  // Automatically hide the streak explanation after 3 seconds.
+  useEffect(() => {
+    if (!showStreakInfo) return;
+
+    const timeout = setTimeout(() => {
+      setShowStreakInfo(false);
+    }, 3000);
+
+    return () => clearTimeout(timeout);
+  }, [showStreakInfo]);
+
+  // Update daily app-opening streak.
+  useEffect(() => {
+    let isMounted = true;
+
+    const updateStreak = async () => {
+      try {
+        const today = new Date();
+        const todayKey = getDateKey(today);
+
+        const yesterday = new Date(today);
+        yesterday.setDate(yesterday.getDate() - 1);
+        const yesterdayKey = getDateKey(yesterday);
+
+        const savedData = await AsyncStorage.getItem(STREAK_STORAGE_KEY);
+
+        let newStreak = 1;
+        let lastOpenedDate = '';
+
+        if (savedData) {
+          const parsed = JSON.parse(savedData);
+          const previousStreak = Number(parsed.streak) || 0;
+          lastOpenedDate = parsed.lastOpenedDate;
+
+          if (lastOpenedDate === todayKey) {
+            newStreak = previousStreak;
+          } else if (lastOpenedDate === yesterdayKey) {
+            newStreak = previousStreak + 1;
+          }
+        }
+
+        if (lastOpenedDate !== todayKey) {
+          await AsyncStorage.setItem(
+            STREAK_STORAGE_KEY,
+            JSON.stringify({
+              lastOpenedDate: todayKey,
+              streak: newStreak,
+            })
+          );
+        }
+
+        if (isMounted) {
+          setStreak(newStreak);
+        }
+      } catch (error) {
+        console.log('Unable to update app streak:', error);
+      }
+    };
+
+    updateStreak();
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
 
   const today = new Date();
   const year = today.getFullYear();
@@ -36,38 +111,6 @@ export default function HomeScreen() {
     year: 'numeric',
   });
 
-  const formatDuration = (seconds: number) => {
-    const minutes = Math.floor(seconds / 60);
-    const remainingSeconds = seconds % 60;
-    return `${minutes}m ${remainingSeconds}s`;
-  };
-
-  const getWorkoutStats = (workout: typeof workoutHistory[number]) => {
-    const completedExercises = workout.exercises.filter(exercise =>
-      exercise.sets.some(set => set.completed)
-    );
-
-    const completedSets = workout.exercises.flatMap(exercise =>
-      exercise.sets.filter(set => set.completed)
-    );
-
-    const totalVolume = completedSets.reduce(
-      (total, set) => total + set.weight * set.reps,
-      0
-    );
-
-    return {
-      exercises: completedExercises.length,
-      sets: completedSets.length,
-      volume: totalVolume,
-    };
-  };
-
-  const formatVolume = (volume: number) =>
-    volume.toLocaleString(undefined, {
-      maximumFractionDigits: 1,
-    });
-
   return (
     <ScrollView
       style={styles.container}
@@ -78,9 +121,43 @@ export default function HomeScreen() {
       showsVerticalScrollIndicator={false}
     >
       <View style={styles.header}>
-        <View>
-          <Text style={styles.logo}>HYPERTROPHY</Text>
-          <Text style={styles.subtitle}>WORKOUT TRACKER</Text>
+        <Pressable
+          style={({ pressed }) => [
+            styles.profileButton,
+            pressed && styles.pressed,
+          ]}
+          onPress={() => router.push('/explore')}
+        >
+          <Ionicons
+            name="person-circle-outline"
+            size={32}
+            color="#F2F4F4"
+          />
+        </Pressable>
+
+        <View style={styles.streakGroup}>
+          <Pressable
+            style={({ pressed }) => [
+              styles.streakContainer,
+              pressed && styles.pressed,
+            ]}
+            onPress={() => setShowStreakInfo(!showStreakInfo)}
+          >
+            <Ionicons name="flame" size={21} color={RED} />
+            <Text style={styles.streakNumber}>{streak}</Text>
+          </Pressable>
+
+          {showStreakInfo && (
+            <View style={styles.streakTooltip}>
+              <Text style={styles.streakTooltipTitle}>
+                DAILY STREAK
+              </Text>
+              <Text style={styles.streakTooltipText}>
+                Consecutive days you've opened Hypertrophy. Open the app
+                daily to keep your streak!
+              </Text>
+            </View>
+          )}
         </View>
       </View>
 
@@ -209,83 +286,6 @@ export default function HomeScreen() {
         </View>
       </View>
 
-      {/* RECENT WORKOUTS */}
-      <View style={styles.section}>
-        <View style={styles.historyHeader}>
-          <Text style={styles.sectionTitle}>RECENT WORKOUTS</Text>
-
-          {workoutHistory.length > 0 && (
-            <Pressable
-              onPress={() => router.push('/workout-history')}
-              style={({ pressed }) => [
-                styles.viewAllButton,
-                pressed && { opacity: 0.6 },
-              ]}
-            >
-              <Text style={styles.viewAllText}>VIEW ALL</Text>
-              <Text style={styles.viewAllArrow}>›</Text>
-            </Pressable>
-          )}
-        </View>
-
-        {workoutHistory.length === 0 ? (
-          <View style={styles.sectionCard}>
-            <Text style={styles.cardLabel}>HISTORY</Text>
-            <Text style={styles.emptyText}>
-              No completed workouts yet.
-            </Text>
-          </View>
-        ) : (
-          workoutHistory.slice(0, 3).map(workout => {
-            const stats = getWorkoutStats(workout);
-
-            return (
-              <View key={workout.id} style={styles.historyCard}>
-                <View style={styles.historyTopRow}>
-                  <Text style={styles.cardLabel}>WORKOUT SUMMARY</Text>
-
-                  <View style={styles.completedBadge}>
-                    <View style={styles.completedDot} />
-                    <Text style={styles.completedText}>COMPLETED</Text>
-                  </View>
-                </View>
-
-                <Text style={styles.historyText}>
-                  {workout.routineName}
-                </Text>
-
-                <Text style={styles.historyDate}>
-                  {workout.date}  ·  {formatDuration(workout.duration)}
-                </Text>
-
-                <View style={styles.statsRow}>
-                  <View style={styles.statItem}>
-                    <Text style={styles.statValue}>{stats.exercises}</Text>
-                    <Text style={styles.statLabel}>EXERCISES</Text>
-                  </View>
-
-                  <View style={styles.statDivider} />
-
-                  <View style={styles.statItem}>
-                    <Text style={styles.statValue}>{stats.sets}</Text>
-                    <Text style={styles.statLabel}>SETS</Text>
-                  </View>
-
-                  <View style={styles.statDivider} />
-
-                  <View style={styles.statItem}>
-                    <Text style={styles.statValue}>
-                      {formatVolume(stats.volume)}
-                    </Text>
-                    <Text style={styles.statLabel}>TOTAL KG</Text>
-                  </View>
-                </View>
-              </View>
-            );
-          })
-        )}
-      </View>
-
       <View style={{ height: 25 }} />
     </ScrollView>
   );
@@ -302,21 +302,64 @@ const styles = StyleSheet.create({
     paddingTop: 15,
     paddingBottom: 18,
     flexDirection: 'row',
-    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 15,
+    zIndex: 20,
+    elevation: 20,
+  },
+  profileButton: {
+    justifyContent: 'center',
     alignItems: 'center',
   },
-  logo: {
+  streakGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    zIndex: 30,
+    elevation: 30,
+  },
+  streakContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#293233',
+    borderWidth: 1,
+    borderColor: '#465051',
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 20,
+  },
+  streakNumber: {
     color: '#F2F4F4',
-    fontSize: 19,
+    fontSize: 13,
     fontWeight: 'bold',
-    letterSpacing: 1,
     fontFamily: 'Roboto',
   },
-  subtitle: {
-    color: '#899293',
-    fontSize: 9,
-    letterSpacing: 2.5,
-    marginTop: 3,
+  streakTooltip: {
+    position: 'absolute',
+    top: 42,
+    left: 0,
+    backgroundColor: '#293233',
+    borderWidth: 1,
+    borderColor: '#465051',
+    borderRadius: 5,
+    padding: 12,
+    width: 190,
+    zIndex: 100,
+    elevation: 10,
+  },
+  streakTooltipTitle: {
+    color: RED,
+    fontSize: 10,
+    fontWeight: 'bold',
+    letterSpacing: 1.2,
+    marginBottom: 5,
+    fontFamily: 'Roboto',
+  },
+  streakTooltipText: {
+    color: '#B7C0C0',
+    fontSize: 11,
+    lineHeight: 16,
     fontFamily: 'Roboto',
   },
 
@@ -453,117 +496,5 @@ const styles = StyleSheet.create({
     color: '#AAAAAA',
     fontSize: 11,
     fontFamily: 'Roboto',
-  },
-
-  emptyText: {
-    color: '#929B9C',
-    fontSize: 13,
-    fontFamily: 'Roboto',
-  },
-
-  historyHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  viewAllButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    marginBottom: 14,
-  },
-  viewAllText: {
-    color: RED,
-    fontSize: 10,
-    fontWeight: 'bold',
-    letterSpacing: 1,
-    fontFamily: 'Roboto',
-  },
-  viewAllArrow: {
-    color: RED,
-    fontSize: 20,
-    marginTop: -2,
-  },
-
-  historyCard: {
-    backgroundColor: '#293233',
-    borderWidth: 1,
-    borderColor: '#465051',
-    padding: 18,
-    borderRadius: 7,
-    marginBottom: 12,
-  },
-  historyTopRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  completedBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: '#382728',
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-    borderRadius: 4,
-    marginBottom: 14,
-  },
-  completedDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: RED,
-  },
-  completedText: {
-    color: '#F08080',
-    fontSize: 9,
-    fontWeight: 'bold',
-    letterSpacing: 0.8,
-    fontFamily: 'Roboto',
-  },
-  historyText: {
-    color: '#F2F4F4',
-    fontSize: 17,
-    fontWeight: 'bold',
-    fontFamily: 'Roboto',
-  },
-  historyDate: {
-    color: '#929B9C',
-    fontSize: 12,
-    marginTop: 6,
-    fontFamily: 'Roboto',
-  },
-
-  statsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#202829',
-    borderRadius: 5,
-    paddingVertical: 14,
-    paddingHorizontal: 8,
-    marginTop: 17,
-    marginBottom: 13,
-  },
-  statItem: {
-    flex: 1,
-    alignItems: 'center',
-  },
-  statValue: {
-    color: '#F2F4F4',
-    fontSize: 16,
-    fontWeight: 'bold',
-    fontFamily: 'Roboto',
-  },
-  statLabel: {
-    color: '#929B9C',
-    fontSize: 8,
-    letterSpacing: 0.8,
-    marginTop: 5,
-    fontFamily: 'Roboto',
-  },
-  statDivider: {
-    width: 1,
-    height: 28,
-    backgroundColor: '#465051',
   },
 });

@@ -2,19 +2,26 @@
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import {
-    LayoutAnimation,
-    Platform,
-    Pressable,
-    ScrollView,
-    StyleSheet,
-    Text,
-    UIManager,
-    View,
+  LayoutAnimation,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  UIManager,
+  View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useWorkouts } from '../context/WorkoutContext';
 
 const RED = '#EF4444';
+const KG_TO_LBS = 2.2046226218;
+
+const convertWeight = (kg: number, unit: 'kg' | 'lbs') =>
+  unit === 'lbs' ? kg * KG_TO_LBS : kg;
+
+const formatWeight = (weight: number) =>
+  Number(weight.toFixed(2)).toString();
 
 if (
   Platform.OS === 'android' &&
@@ -27,9 +34,16 @@ export default function WorkoutHistoryScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
 
-  const { workoutHistory } = useWorkouts();
+  const {
+    workoutHistory,
+    deleteWorkout,
+    clearWorkoutHistory,
+    weightUnit,
+  } = useWorkouts();
 
   const [expandedWorkout, setExpandedWorkout] = useState<string | null>(null);
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
 
   const formatDuration = (seconds: number) => {
     const hours = Math.floor(seconds / 3600);
@@ -44,7 +58,7 @@ export default function WorkoutHistoryScreen() {
   };
 
   const formatVolume = (volume: number) =>
-    volume.toLocaleString(undefined, {
+    convertWeight(volume, weightUnit).toLocaleString(undefined, {
       maximumFractionDigits: 1,
     });
 
@@ -79,6 +93,30 @@ export default function WorkoutHistoryScreen() {
     );
   };
 
+  const handleDeleteWorkout = (id: string) => {
+    LayoutAnimation.configureNext(
+      LayoutAnimation.Presets.easeInEaseOut
+    );
+
+    deleteWorkout(id);
+    setPendingDeleteId(null);
+
+    if (expandedWorkout === id) {
+      setExpandedWorkout(null);
+    }
+  };
+
+  const handleClearAll = () => {
+    LayoutAnimation.configureNext(
+      LayoutAnimation.Presets.easeInEaseOut
+    );
+
+    clearWorkoutHistory();
+    setExpandedWorkout(null);
+    setPendingDeleteId(null);
+    setConfirmClearAll(false);
+  };
+
   return (
     <ScrollView
       style={styles.container}
@@ -88,7 +126,6 @@ export default function WorkoutHistoryScreen() {
       }}
       showsVerticalScrollIndicator={false}
     >
-      {/* HEADER */}
       <View style={styles.header}>
         <Pressable
           onPress={() => router.back()}
@@ -106,7 +143,6 @@ export default function WorkoutHistoryScreen() {
         </View>
       </View>
 
-      {/* SUMMARY */}
       <View style={styles.section}>
         <View style={styles.overviewCard}>
           <Text style={styles.cardLabel}>TOTAL COMPLETED WORKOUTS</Text>
@@ -114,7 +150,6 @@ export default function WorkoutHistoryScreen() {
         </View>
       </View>
 
-      {/* HISTORY LIST */}
       <View style={styles.section}>
         <View style={styles.listHeader}>
           <Text style={styles.sectionTitle}>ALL WORKOUTS</Text>
@@ -122,6 +157,49 @@ export default function WorkoutHistoryScreen() {
             {workoutHistory.length} RECORDS
           </Text>
         </View>
+
+        {workoutHistory.length > 0 && (
+          <>
+            {!confirmClearAll ? (
+              <Pressable
+                style={styles.clearAllButton}
+                onPress={() => {
+                  setPendingDeleteId(null);
+                  setConfirmClearAll(true);
+                }}
+              >
+                <Text style={styles.clearAllText}>CLEAR ALL HISTORY</Text>
+              </Pressable>
+            ) : (
+              <View style={styles.clearConfirmCard}>
+                <Text style={styles.confirmTitle}>
+                  CLEAR ENTIRE HISTORY?
+                </Text>
+
+                <Text style={styles.confirmDescription}>
+                  This will permanently delete all {workoutHistory.length}
+                  {' '}workout records. Your saved routines will not be affected.
+                </Text>
+
+                <View style={styles.confirmActions}>
+                  <Pressable
+                    style={styles.cancelButton}
+                    onPress={() => setConfirmClearAll(false)}
+                  >
+                    <Text style={styles.cancelText}>CANCEL</Text>
+                  </Pressable>
+
+                  <Pressable
+                    style={styles.confirmButton}
+                    onPress={handleClearAll}
+                  >
+                    <Text style={styles.confirmText}>CONFIRM CLEAR</Text>
+                  </Pressable>
+                </View>
+              </View>
+            )}
+          </>
+        )}
 
         {workoutHistory.length === 0 ? (
           <View style={styles.emptyCard}>
@@ -134,6 +212,7 @@ export default function WorkoutHistoryScreen() {
           workoutHistory.map((workout, index) => {
             const stats = getWorkoutStats(workout);
             const isExpanded = expandedWorkout === workout.id;
+            const isPendingDelete = pendingDeleteId === workout.id;
 
             return (
               <View key={workout.id} style={styles.historyCard}>
@@ -175,7 +254,9 @@ export default function WorkoutHistoryScreen() {
                     <Text style={styles.statValue}>
                       {formatVolume(stats.volume)}
                     </Text>
-                    <Text style={styles.statLabel}>TOTAL KG</Text>
+                    <Text style={styles.statLabel}>
+                      TOTAL {weightUnit.toUpperCase()}
+                    </Text>
                   </View>
                 </View>
 
@@ -214,12 +295,52 @@ export default function WorkoutHistoryScreen() {
                               !set.completed && styles.incompleteSet,
                             ]}
                           >
-                            Set {setIndex + 1}: {set.weight} kg × {set.reps} reps
+                            Set {setIndex + 1}:{' '}
+                            {formatWeight(convertWeight(set.weight, weightUnit))}{' '}
+                            {weightUnit} × {set.reps} reps
                             {!set.completed ? ' · Not completed' : ''}
                           </Text>
                         ))}
                       </View>
                     ))}
+                  </View>
+                )}
+
+                {!isPendingDelete ? (
+                  <Pressable
+                    style={styles.deleteButton}
+                    onPress={() => {
+                      setConfirmClearAll(false);
+                      setPendingDeleteId(workout.id);
+                    }}
+                  >
+                    <Text style={styles.deleteText}>DELETE WORKOUT</Text>
+                  </Pressable>
+                ) : (
+                  <View style={styles.deleteConfirm}>
+                    <Text style={styles.confirmTitle}>
+                      DELETE THIS WORKOUT?
+                    </Text>
+
+                    <Text style={styles.confirmDescription}>
+                      This workout record will be permanently deleted.
+                    </Text>
+
+                    <View style={styles.confirmActions}>
+                      <Pressable
+                        style={styles.cancelButton}
+                        onPress={() => setPendingDeleteId(null)}
+                      >
+                        <Text style={styles.cancelText}>CANCEL</Text>
+                      </Pressable>
+
+                      <Pressable
+                        style={styles.confirmButton}
+                        onPress={() => handleDeleteWorkout(workout.id)}
+                      >
+                        <Text style={styles.confirmText}>CONFIRM DELETE</Text>
+                      </Pressable>
+                    </View>
                   </View>
                 )}
               </View>
@@ -236,7 +357,6 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#202829',
   },
-
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -279,7 +399,6 @@ const styles = StyleSheet.create({
   pressed: {
     opacity: 0.65,
   },
-
   section: {
     marginHorizontal: 20,
     marginBottom: 24,
@@ -304,13 +423,6 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     fontFamily: 'Roboto',
   },
-  overviewDescription: {
-    color: '#929B9C',
-    fontSize: 12,
-    marginTop: 5,
-    fontFamily: 'Roboto',
-  },
-
   listHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -330,7 +442,29 @@ const styles = StyleSheet.create({
     letterSpacing: 1,
     fontFamily: 'Roboto',
   },
-
+  clearAllButton: {
+    borderWidth: 1,
+    borderColor: '#8F3A3A',
+    borderRadius: 5,
+    padding: 13,
+    alignItems: 'center',
+    marginBottom: 14,
+  },
+  clearAllText: {
+    color: RED,
+    fontSize: 10,
+    fontWeight: 'bold',
+    letterSpacing: 1.2,
+    fontFamily: 'Roboto',
+  },
+  clearConfirmCard: {
+    backgroundColor: '#293233',
+    borderWidth: 1,
+    borderColor: '#8F3A3A',
+    borderRadius: 7,
+    padding: 16,
+    marginBottom: 14,
+  },
   emptyCard: {
     backgroundColor: '#293233',
     borderWidth: 1,
@@ -351,7 +485,6 @@ const styles = StyleSheet.create({
     marginTop: 7,
     fontFamily: 'Roboto',
   },
-
   historyCard: {
     backgroundColor: '#293233',
     borderWidth: 1,
@@ -400,7 +533,6 @@ const styles = StyleSheet.create({
     marginTop: 6,
     fontFamily: 'Roboto',
   },
-
   statsRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -433,7 +565,6 @@ const styles = StyleSheet.create({
     height: 28,
     backgroundColor: '#465051',
   },
-
   detailsButton: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -482,5 +613,72 @@ const styles = StyleSheet.create({
   },
   incompleteSet: {
     color: '#697374',
+  },
+  deleteButton: {
+    marginTop: 14,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#465051',
+    alignItems: 'center',
+  },
+  deleteText: {
+    color: RED,
+    fontSize: 10,
+    fontWeight: 'bold',
+    letterSpacing: 1.2,
+    fontFamily: 'Roboto',
+  },
+  deleteConfirm: {
+    marginTop: 14,
+    paddingTop: 14,
+    borderTopWidth: 1,
+    borderTopColor: '#8F3A3A',
+  },
+  confirmTitle: {
+    color: RED,
+    fontSize: 11,
+    fontWeight: 'bold',
+    letterSpacing: 1.2,
+    fontFamily: 'Roboto',
+  },
+  confirmDescription: {
+    color: '#B7C0C0',
+    fontSize: 12,
+    lineHeight: 18,
+    marginTop: 7,
+    fontFamily: 'Roboto',
+  },
+  confirmActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 10,
+    marginTop: 14,
+  },
+  cancelButton: {
+    paddingVertical: 11,
+    paddingHorizontal: 14,
+    borderWidth: 1,
+    borderColor: '#465051',
+    borderRadius: 4,
+  },
+  cancelText: {
+    color: '#B7C0C0',
+    fontSize: 10,
+    fontWeight: 'bold',
+    letterSpacing: 1,
+    fontFamily: 'Roboto',
+  },
+  confirmButton: {
+    paddingVertical: 11,
+    paddingHorizontal: 14,
+    backgroundColor: RED,
+    borderRadius: 4,
+  },
+  confirmText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: 'bold',
+    letterSpacing: 1,
+    fontFamily: 'Roboto',
   },
 });
