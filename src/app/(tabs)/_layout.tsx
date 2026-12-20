@@ -3,6 +3,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
 import { Tabs, useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
+
 import {
   Pressable,
   StyleSheet,
@@ -104,6 +105,7 @@ export default function TabLayout() {
   return (
     <View style={styles.container}>
       <Tabs
+        backBehavior="history"
         screenOptions={{
           headerShown: false,
           tabBarStyle: {
@@ -151,12 +153,26 @@ export default function TabLayout() {
         />
 
         <Tabs.Screen
-          name="statistics"
+          name="huddle"
           options={{
-            title: 'Statistics',
+            title: 'Huddle',
             tabBarIcon: ({ focused }) => (
               <Ionicons
-                name="stats-chart-outline"
+                name="people-outline"
+                size={22}
+                color={focused ? '#EF4444' : '#858D8E'}
+              />
+            ),
+          }}
+        />
+
+        <Tabs.Screen
+          name="recents"
+          options={{
+            title: 'Recents',
+            tabBarIcon: ({ focused }) => (
+              <Ionicons
+                name="time-outline"
                 size={22}
                 color={focused ? '#EF4444' : '#858D8E'}
               />
@@ -178,6 +194,7 @@ export default function TabLayout() {
           }}
         />
       </Tabs>
+
 
       {showRestTimer && (
         <Pressable

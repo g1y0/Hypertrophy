@@ -2,12 +2,16 @@
 import { Stack } from 'expo-router';
 import { StatusBar } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import WorkoutNotificationManager from '../components/WorkoutNotificationManager';
 import { WorkoutProvider } from '../context/WorkoutContext';
 
 export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <WorkoutProvider>
+        
+        <WorkoutNotificationManager />
+
         <StatusBar barStyle="light-content" />
         <Stack
           screenOptions={{

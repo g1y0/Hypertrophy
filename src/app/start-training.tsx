@@ -21,6 +21,98 @@ import {
   useWorkouts,
 } from '../context/WorkoutContext';
 
+type MuscleGroup =
+  | 'Chest'
+  | 'Back'
+  | 'Shoulders'
+  | 'Biceps'
+  | 'Triceps'
+  | 'Legs'
+  | 'Core';
+
+type LibraryExercise = {
+  name: string;
+  muscleGroup: MuscleGroup;
+};
+
+const MUSCLE_GROUPS = [
+  'All',
+  'Chest',
+  'Back',
+  'Shoulders',
+  'Biceps',
+  'Triceps',
+  'Legs',
+  'Core',
+] as const;
+
+const EXERCISE_DATABASE: LibraryExercise[] = [
+  { name: 'Bench Press', muscleGroup: 'Chest' },
+  { name: 'Incline Bench Press', muscleGroup: 'Chest' },
+  { name: 'Decline Bench Press', muscleGroup: 'Chest' },
+  { name: 'Dumbbell Bench Press', muscleGroup: 'Chest' },
+  { name: 'Incline Dumbbell Press', muscleGroup: 'Chest' },
+  { name: 'Chest Fly', muscleGroup: 'Chest' },
+  { name: 'Cable Crossover', muscleGroup: 'Chest' },
+  { name: 'Push-Up', muscleGroup: 'Chest' },
+  { name: 'Chest Press Machine', muscleGroup: 'Chest' },
+
+  { name: 'Pull-Up', muscleGroup: 'Back' },
+  { name: 'Chin-Up', muscleGroup: 'Back' },
+  { name: 'Lat Pulldown', muscleGroup: 'Back' },
+  { name: 'Seated Cable Row', muscleGroup: 'Back' },
+  { name: 'Bent-Over Row', muscleGroup: 'Back' },
+  { name: 'Dumbbell Row', muscleGroup: 'Back' },
+  { name: 'T-Bar Row', muscleGroup: 'Back' },
+  { name: 'Chest-Supported Row', muscleGroup: 'Back' },
+  { name: 'Straight-Arm Pulldown', muscleGroup: 'Back' },
+  { name: 'Deadlift', muscleGroup: 'Back' },
+
+  { name: 'Overhead Press', muscleGroup: 'Shoulders' },
+  { name: 'Dumbbell Shoulder Press', muscleGroup: 'Shoulders' },
+  { name: 'Arnold Press', muscleGroup: 'Shoulders' },
+  { name: 'Lateral Raise', muscleGroup: 'Shoulders' },
+  { name: 'Dumbbell Front Raise', muscleGroup: 'Shoulders' },
+  { name: 'Reverse Fly', muscleGroup: 'Shoulders' },
+  { name: 'Face Pull', muscleGroup: 'Shoulders' },
+  { name: 'Machine Shoulder Press', muscleGroup: 'Shoulders' },
+
+  { name: 'Barbell Curl', muscleGroup: 'Biceps' },
+  { name: 'Dumbbell Curl', muscleGroup: 'Biceps' },
+  { name: 'Hammer Curl', muscleGroup: 'Biceps' },
+  { name: 'Preacher Curl', muscleGroup: 'Biceps' },
+  { name: 'Incline Dumbbell Curl', muscleGroup: 'Biceps' },
+  { name: 'Cable Curl', muscleGroup: 'Biceps' },
+  { name: 'Concentration Curl', muscleGroup: 'Biceps' },
+
+  { name: 'Triceps Pushdown', muscleGroup: 'Triceps' },
+  { name: 'Overhead Triceps Extension', muscleGroup: 'Triceps' },
+  { name: 'Skull Crusher', muscleGroup: 'Triceps' },
+  { name: 'Close-Grip Bench Press', muscleGroup: 'Triceps' },
+  { name: 'Triceps Kickback', muscleGroup: 'Triceps' },
+  { name: 'Rope Pushdown', muscleGroup: 'Triceps' },
+
+  { name: 'Barbell Squat', muscleGroup: 'Legs' },
+  { name: 'Front Squat', muscleGroup: 'Legs' },
+  { name: 'Leg Press', muscleGroup: 'Legs' },
+  { name: 'Leg Extension', muscleGroup: 'Legs' },
+  { name: 'Leg Curl', muscleGroup: 'Legs' },
+  { name: 'Romanian Deadlift', muscleGroup: 'Legs' },
+  { name: 'Lunges', muscleGroup: 'Legs' },
+  { name: 'Bulgarian Split Squat', muscleGroup: 'Legs' },
+  { name: 'Hip Thrust', muscleGroup: 'Legs' },
+  { name: 'Standing Calf Raise', muscleGroup: 'Legs' },
+  { name: 'Seated Calf Raise', muscleGroup: 'Legs' },
+
+  { name: 'Crunch', muscleGroup: 'Core' },
+  { name: 'Cable Crunch', muscleGroup: 'Core' },
+  { name: 'Plank', muscleGroup: 'Core' },
+  { name: 'Hanging Leg Raise', muscleGroup: 'Core' },
+  { name: 'Reverse Crunch', muscleGroup: 'Core' },
+  { name: 'Russian Twist', muscleGroup: 'Core' },
+  { name: 'Ab Wheel Rollout', muscleGroup: 'Core' },
+];
+
 function createSession(
   routine: Routine,
   workoutHistory: WorkoutRecord[]
@@ -34,7 +126,7 @@ function createSession(
       id: exercise.id,
       name: exercise.name,
       sets: exercise.sets.map(set => ({
-        id: Math.random().toString(),
+        id: `${Date.now()}-${Math.random()}`,
         weight: set.weight,
         reps: set.reps,
         completed: false,
@@ -49,7 +141,7 @@ function createSession(
       id: exercise.id,
       name: exercise.name,
       sets: Array.from({ length: exercise.targetSets }, () => ({
-        id: Math.random().toString(),
+        id: `${Date.now()}-${Math.random()}`,
         weight: 0,
         reps,
         completed: false,
@@ -72,7 +164,24 @@ function formatRestTime(seconds: number) {
   const minutes = Math.floor(seconds / 60);
   const remainingSeconds = seconds % 60;
 
-  return `${String(minutes).padStart(2, '0')}:${String(remainingSeconds).padStart(2, '0')}`;
+  return `${String(minutes).padStart(2, '0')}:${String(
+    remainingSeconds
+  ).padStart(2, '0')}`;
+}
+
+const KG_TO_LBS = 2.2046226218;
+
+function convertWeight(weight: number, unit: 'kg' | 'lbs') {
+  return unit === 'lbs' ? weight * KG_TO_LBS : weight;
+}
+
+function storeWeight(weight: number, unit: 'kg' | 'lbs') {
+  return unit === 'lbs' ? weight / KG_TO_LBS : weight;
+}
+
+function formatWeight(weight: number, unit: 'kg' | 'lbs') {
+  const converted = convertWeight(weight, unit);
+  return Number(converted.toFixed(2)).toString();
 }
 
 export default function StartTrainingScreen() {
@@ -88,17 +197,25 @@ export default function StartTrainingScreen() {
     clearActiveWorkout,
     restTimer,
     updateRestTimer,
+    weightUnit,
   } = useWorkouts();
 
   const [selected, setSelected] = useState<Routine | null>(null);
   const [sessionExercises, setSessionExercises] = useState<SessionExercise[]>([]);
   const [sessionStart, setSessionStart] = useState<number | null>(null);
   const [elapsed, setElapsed] = useState(0);
+
   const [newExercise, setNewExercise] = useState('');
+  const [addExerciseVisible, setAddExerciseVisible] = useState(false);
 
   const [previousSetIds, setPreviousSetIds] = useState<string[]>([]);
   const [editedWeightIds, setEditedWeightIds] = useState<string[]>([]);
   const [editedRepIds, setEditedRepIds] = useState<string[]>([]);
+  const [weightDrafts, setWeightDrafts] = useState<Record<string, string>>({});
+
+  const [libraryVisible, setLibraryVisible] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedGroup, setSelectedGroup] = useState('All');
 
   const [notification, setNotification] = useState<{
     title: string;
@@ -127,7 +244,18 @@ export default function StartTrainingScreen() {
     ]).start();
   };
 
-  // Restore an existing workout when returning to this screen.
+  const filteredExercises = EXERCISE_DATABASE.filter(exercise => {
+    const matchesGroup =
+      selectedGroup === 'All' ||
+      exercise.muscleGroup === selectedGroup;
+
+    const matchesSearch = exercise.name
+      .toLowerCase()
+      .includes(searchQuery.trim().toLowerCase());
+
+    return matchesGroup && matchesSearch;
+  });
+
   useEffect(() => {
     if (!activeWorkout || selected) return;
 
@@ -156,9 +284,9 @@ export default function StartTrainingScreen() {
 
     setEditedWeightIds([]);
     setEditedRepIds([]);
+    setWeightDrafts({});
   }, [activeWorkout, selected, routines]);
 
-  // Keep the active workout saved whenever its contents change.
   useEffect(() => {
     if (!selected || sessionStart === null) return;
 
@@ -175,7 +303,6 @@ export default function StartTrainingScreen() {
     updateActiveWorkout,
   ]);
 
-  // Workout duration timer.
   useEffect(() => {
     if (sessionStart === null) return;
 
@@ -186,7 +313,6 @@ export default function StartTrainingScreen() {
     return () => clearInterval(interval);
   }, [sessionStart]);
 
-  // Leave the workout without cancelling it.
   const leaveWorkout = () => {
     if (selected && sessionStart !== null) {
       updateActiveWorkout({
@@ -200,7 +326,6 @@ export default function StartTrainingScreen() {
     router.back();
   };
 
-  // Handle Android's physical back button.
   useFocusEffect(
     useCallback(() => {
       if (!selected) return;
@@ -239,6 +364,9 @@ export default function StartTrainingScreen() {
 
     setEditedWeightIds([]);
     setEditedRepIds([]);
+    setWeightDrafts({});
+    setAddExerciseVisible(false);
+    setLibraryVisible(false);
 
     setSessionStart(startedAt);
     setElapsed(0);
@@ -251,7 +379,6 @@ export default function StartTrainingScreen() {
     });
   };
 
-  // Rest timer controls.
   const startPauseRestTimer = () => {
     if (restTimer.running) {
       const remaining = restTimer.endTime
@@ -283,7 +410,37 @@ export default function StartTrainingScreen() {
   };
 
   const addRestTime = () => {
-    const newSeconds = Math.max(0, restTimer.remainingSeconds + 30);
+    const currentRemaining =
+      restTimer.running && restTimer.endTime
+        ? Math.max(
+            0,
+            Math.ceil((restTimer.endTime - Date.now()) / 1000)
+          )
+        : restTimer.remainingSeconds;
+
+    const newSeconds = currentRemaining + 30;
+
+    updateRestTimer({
+      ...restTimer,
+      remainingSeconds: newSeconds,
+      running: restTimer.running,
+      endTime: restTimer.running
+        ? Date.now() + newSeconds * 1000
+        : null,
+      active: restTimer.active,
+    });
+  };
+
+  const subtractRestTime = () => {
+    const currentRemaining =
+      restTimer.running && restTimer.endTime
+        ? Math.max(
+            0,
+            Math.ceil((restTimer.endTime - Date.now()) / 1000)
+          )
+        : restTimer.remainingSeconds;
+
+    const newSeconds = Math.max(0, currentRemaining - 30);
 
     updateRestTimer({
       ...restTimer,
@@ -325,20 +482,30 @@ export default function StartTrainingScreen() {
     }
 
     setSessionExercises(current =>
-      current.map(exercise =>
-        exercise.id === exerciseId
-          ? {
-              ...exercise,
-              sets: exercise.sets.map(set =>
-                set.id === setId ? { ...set, ...changes } : set
-              ),
-            }
-          : exercise
-      )
+      current.map(exercise => {
+        if (exercise.id !== exerciseId) return exercise;
+
+        return {
+          ...exercise,
+          sets: exercise.sets.map(set =>
+            set.id === setId ? { ...set, ...changes } : set
+          ),
+        };
+      })
     );
   };
 
+  const toggleSetCompleted = (
+    exerciseId: string,
+    setId: string,
+    completed: boolean
+  ) => {
+    updateSet(exerciseId, setId, { completed });
+  };
+
   const addSet = (exerciseId: string) => {
+    const newId = `${Date.now()}-${Math.random()}`;
+
     setSessionExercises(current =>
       current.map(exercise =>
         exercise.id === exerciseId
@@ -347,7 +514,7 @@ export default function StartTrainingScreen() {
               sets: [
                 ...exercise.sets,
                 {
-                  id: Date.now().toString(),
+                  id: newId,
                   weight: 0,
                   reps: 10,
                   completed: false,
@@ -370,6 +537,12 @@ export default function StartTrainingScreen() {
           : exercise
       )
     );
+
+    setWeightDrafts(current => {
+      const updated = { ...current };
+      delete updated[setId];
+      return updated;
+    });
   };
 
   const removeExercise = (exerciseId: string) => {
@@ -386,6 +559,29 @@ export default function StartTrainingScreen() {
     });
   };
 
+  const addLibraryExercise = (name: string) => {
+    const timestamp = `${Date.now()}-${Math.random()}`;
+
+    setSessionExercises(current => [
+      ...current,
+      {
+        id: timestamp,
+        name,
+        sets: Array.from({ length: 3 }, (_, index) => ({
+          id: `${timestamp}-${index}`,
+          weight: 0,
+          reps: 10,
+          completed: false,
+        })),
+      },
+    ]);
+
+    setLibraryVisible(false);
+    setSearchQuery('');
+    setSelectedGroup('All');
+    setAddExerciseVisible(false);
+  };
+
   const addSessionExercise = () => {
     const name = newExercise.trim();
 
@@ -398,35 +594,24 @@ export default function StartTrainingScreen() {
       return;
     }
 
+    const timestamp = `${Date.now()}-${Math.random()}`;
+
     setSessionExercises(current => [
       ...current,
       {
-        id: Date.now().toString(),
+        id: timestamp,
         name,
-        sets: [
-          {
-            id: `${Date.now()}-1`,
-            weight: 0,
-            reps: 10,
-            completed: false,
-          },
-          {
-            id: `${Date.now()}-2`,
-            weight: 0,
-            reps: 10,
-            completed: false,
-          },
-          {
-            id: `${Date.now()}-3`,
-            weight: 0,
-            reps: 10,
-            completed: false,
-          },
-        ],
+        sets: Array.from({ length: 3 }, (_, index) => ({
+          id: `${timestamp}-${index}`,
+          weight: 0,
+          reps: 10,
+          completed: false,
+        })),
       },
     ]);
 
     setNewExercise('');
+    setAddExerciseVisible(false);
   };
 
   const cancelWorkout = () => {
@@ -447,6 +632,8 @@ export default function StartTrainingScreen() {
         setPreviousSetIds([]);
         setEditedWeightIds([]);
         setEditedRepIds([]);
+        setWeightDrafts({});
+        setAddExerciseVisible(false);
 
         router.back();
       },
@@ -542,19 +729,18 @@ export default function StartTrainingScreen() {
           </>
         ) : (
           <>
-            <Text style={styles.title}>{selected.name}</Text>
+            <Text style={[styles.title, styles.workoutTitle]} numberOfLines={2}>
+              {selected.name}
+            </Text>
+
+            <Text style={styles.compactTimer}>
+              {formatTime(elapsed)}
+            </Text>
 
             <Text style={styles.subtitle}>
               Record your sets, reps, and weights.
             </Text>
 
-            <View style={styles.timerCard}>
-              <Text style={styles.timerLabel}>WORKOUT DURATION</Text>
-              <Text style={styles.timer}>{formatTime(elapsed)}</Text>
-              <Text style={styles.timerStatus}>SESSION IN PROGRESS</Text>
-            </View>
-
-            {/* Rest Timer inside the active workout */}
             <View style={styles.restTimerCard}>
               <View style={styles.restTimerHeader}>
                 <View>
@@ -563,8 +749,7 @@ export default function StartTrainingScreen() {
                     {restTimer.running
                       ? 'REST IN PROGRESS'
                       : restTimer.active
-                        ? 'TIMER PAUSED'
-                        : 'READY WHEN YOU ARE'}
+                    }
                   </Text>
                 </View>
 
@@ -588,6 +773,13 @@ export default function StartTrainingScreen() {
 
                 <Pressable
                   style={styles.restSecondaryButton}
+                  onPress={subtractRestTime}
+                >
+                  <Text style={styles.restSecondaryText}>-30 SEC</Text>
+                </Pressable>
+
+                <Pressable
+                  style={styles.restSecondaryButton}
                   onPress={addRestTime}
                 >
                   <Text style={styles.restSecondaryText}>+30 SEC</Text>
@@ -600,10 +792,6 @@ export default function StartTrainingScreen() {
                   <Text style={styles.restSecondaryText}>RESET</Text>
                 </Pressable>
               </View>
-
-              <Text style={styles.restTimerHint}>
-                Your rest timer continues when you leave this screen.
-              </Text>
             </View>
 
             <View style={styles.exerciseHeader}>
@@ -635,52 +823,144 @@ export default function StartTrainingScreen() {
                 </View>
 
                 <View style={styles.columnLabels}>
-                  <Text style={styles.columnLabel}>SET</Text>
-                  <Text style={styles.columnLabel}>WEIGHT (KG)</Text>
-                  <Text style={styles.columnLabel}>REPS</Text>
-                  <Text style={styles.columnLabel}> </Text>
+                  <Text style={[styles.columnLabel, styles.setNumberColumn]}>
+                    SET
+                  </Text>
+                  <Text style={[styles.columnLabel, styles.valueColumn]}>
+                    WEIGHT ({weightUnit.toUpperCase()})
+                  </Text>
+                  <Text style={[styles.columnLabel, styles.valueColumn]}>
+                    REPS
+                  </Text>
+                  <Text style={[styles.columnLabel, styles.checkColumn]}>
+                    DONE
+                  </Text>
+                  <Text style={[styles.columnLabel, styles.removeColumn]} />
                 </View>
 
                 {exercise.sets.map((set, index) => (
-                  <View key={set.id} style={styles.setRow}>
-                    <Text style={styles.setNumber}>{index + 1}</Text>
+                  <View
+                    key={set.id}
+                    style={[
+                      styles.setRow,
+                      set.completed && styles.completedSetRow,
+                    ]}
+                  >
+                    <Text style={[styles.setNumber, styles.setNumberColumn]}>
+                      {index + 1}
+                    </Text>
 
                     <TextInput
                       style={[
                         styles.setInput,
+                        styles.valueColumn,
                         previousSetIds.includes(set.id) &&
-                        !editedWeightIds.includes(set.id) &&
-                        styles.previousValue,
+                          !editedWeightIds.includes(set.id) &&
+                          styles.previousValue,
                       ]}
                       keyboardType="decimal-pad"
-                      placeholder="0"
+                      placeholder=""
                       placeholderTextColor="#929B9C"
-                      value={set.weight === 0 ? '' : String(set.weight)}
-                      onChangeText={value =>
-                        updateSet(exercise.id, set.id, {
-                          weight: Math.max(0, parseFloat(value) || 0),
-                        })
+                      value={
+                        Object.prototype.hasOwnProperty.call(weightDrafts, set.id)
+                          ? weightDrafts[set.id]
+                          : set.weight === 0
+                            ? ''
+                            : formatWeight(set.weight, weightUnit)
                       }
+                      onFocus={() => {
+                        const isPrevious = previousSetIds.includes(set.id);
+
+                        if (isPrevious && !editedWeightIds.includes(set.id)) {
+                          updateSet(exercise.id, set.id, { weight: 0 });
+                          setWeightDrafts(current => ({
+                            ...current,
+                            [set.id]: '',
+                          }));
+                        } else {
+                          setWeightDrafts(current => ({
+                            ...current,
+                            [set.id]:
+                              set.weight === 0
+                                ? ''
+                                : formatWeight(set.weight, weightUnit),
+                          }));
+                        }
+                      }}
+                      onChangeText={value => {
+                        setWeightDrafts(current => ({
+                          ...current,
+                          [set.id]: value,
+                        }));
+
+                        const parsed = parseFloat(value);
+
+                        updateSet(exercise.id, set.id, {
+                          weight:
+                            value.trim() === '' || Number.isNaN(parsed)
+                              ? 0
+                              : Math.max(0, storeWeight(parsed, weightUnit)),
+                        });
+                      }}
+                      onBlur={() => {
+                        setWeightDrafts(current => {
+                          const updated = { ...current };
+                          delete updated[set.id];
+                          return updated;
+                        });
+                      }}
                     />
 
                     <TextInput
                       style={[
                         styles.setInput,
+                        styles.valueColumn,
                         previousSetIds.includes(set.id) &&
-                        !editedRepIds.includes(set.id) &&
-                        styles.previousValue,
+                          !editedRepIds.includes(set.id) &&
+                          styles.previousValue,
                       ]}
                       keyboardType="number-pad"
-                      value={String(set.reps)}
+                      placeholder=""
+                      placeholderTextColor="#929B9C"
+                      value={set.reps === 0 ? '' : String(set.reps)}
+                      onFocus={() =>
+                        updateSet(exercise.id, set.id, { reps: 0 })
+                      }
                       onChangeText={value =>
                         updateSet(exercise.id, set.id, {
-                          reps: Math.max(0, parseInt(value, 10) || 0),
+                          reps:
+                            value.trim() === ''
+                              ? 0
+                              : Math.max(0, parseInt(value, 10) || 0),
                         })
                       }
                     />
 
                     <Pressable
-                      style={styles.removeSetButton}
+                      style={[
+                        styles.checkButton,
+                        set.completed && styles.checkButtonActive,
+                      ]}
+                      onPress={() =>
+                        toggleSetCompleted(
+                          exercise.id,
+                          set.id,
+                          !set.completed
+                        )
+                      }
+                    >
+                      <Text
+                        style={[
+                          styles.checkButtonText,
+                          set.completed && styles.checkButtonTextActive,
+                        ]}
+                      >
+                        ✓
+                      </Text>
+                    </Pressable>
+
+                    <Pressable
+                      style={[styles.removeSetButton, styles.removeColumn]}
                       onPress={() => removeSet(exercise.id, set.id)}
                     >
                       <Text style={styles.removeSetText}>×</Text>
@@ -698,24 +978,163 @@ export default function StartTrainingScreen() {
             ))}
 
             <View style={styles.addExerciseCard}>
-              <Text style={styles.sectionTitle}>ADD EXERCISE</Text>
-
-              <TextInput
-                style={styles.input}
-                placeholder="Exercise name"
-                placeholderTextColor="#929B9C"
-                value={newExercise}
-                onChangeText={setNewExercise}
-              />
-
               <Pressable
-                style={styles.addExerciseButton}
-                onPress={addSessionExercise}
+                style={styles.addExerciseToggle}
+                onPress={() =>
+                  setAddExerciseVisible(current => !current)
+                }
               >
-                <Text style={styles.addExerciseText}>
-                  +  ADD EXERCISE
+                <View>
+                  <Text style={styles.addExerciseToggleTitle}>
+                    +  ADD EXERCISE
+                  </Text>
+                  <Text style={styles.addExerciseToggleSubtitle}>
+                    Add from the library or enter your own
+                  </Text>
+                </View>
+
+                <Text style={styles.addExerciseToggleArrow}>
+                  {addExerciseVisible ? '−' : '+'}
                 </Text>
               </Pressable>
+
+              {addExerciseVisible && (
+                <View style={styles.addExerciseContent}>
+                  <Pressable
+                    style={styles.libraryToggle}
+                    onPress={() =>
+                      setLibraryVisible(current => !current)
+                    }
+                  >
+                    <View>
+                      <Text style={styles.libraryToggleTitle}>
+                        BROWSE EXERCISES
+                      </Text>
+                      <Text style={styles.libraryToggleSubtitle}>
+                        Choose from {EXERCISE_DATABASE.length} exercises
+                      </Text>
+                    </View>
+
+                    <Text style={styles.libraryToggleArrow}>
+                      {libraryVisible ? '−' : '+'}
+                    </Text>
+                  </Pressable>
+
+                  {libraryVisible && (
+                    <View style={styles.libraryPanel}>
+                      <Text style={styles.libraryLabel}>
+                        SEARCH EXERCISES
+                      </Text>
+
+                      <TextInput
+                        style={styles.input}
+                        value={searchQuery}
+                        onChangeText={setSearchQuery}
+                        placeholder="Search exercises..."
+                        placeholderTextColor="#929B9C"
+                        autoCorrect={false}
+                      />
+
+                      <Text style={styles.libraryLabel}>
+                        MUSCLE GROUP
+                      </Text>
+
+                      <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        keyboardShouldPersistTaps="handled"
+                        style={styles.categoryScroll}
+                        contentContainerStyle={styles.categoryContent}
+                      >
+                        {MUSCLE_GROUPS.map(group => {
+                          const active = selectedGroup === group;
+
+                          return (
+                            <Pressable
+                              key={group}
+                              onPress={() => setSelectedGroup(group)}
+                              style={[
+                                styles.categoryChip,
+                                active && styles.categoryChipActive,
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.categoryText,
+                                  active && styles.categoryTextActive,
+                                ]}
+                              >
+                                {group}
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </ScrollView>
+
+                      <Text style={styles.resultCount}>
+                        {filteredExercises.length} EXERCISES FOUND
+                      </Text>
+
+                      {filteredExercises.length === 0 ? (
+                        <Text style={styles.noResults}>
+                          No exercises found. Try another search.
+                        </Text>
+                      ) : (
+                        <ScrollView
+                          style={styles.exerciseList}
+                          nestedScrollEnabled
+                          keyboardShouldPersistTaps="handled"
+                          showsVerticalScrollIndicator
+                        >
+                          {filteredExercises.map(exercise => (
+                            <Pressable
+                              key={exercise.name}
+                              style={styles.libraryItem}
+                              onPress={() =>
+                                addLibraryExercise(exercise.name)
+                              }
+                            >
+                              <View style={styles.libraryItemText}>
+                                <Text style={styles.libraryExerciseName}>
+                                  {exercise.name}
+                                </Text>
+                                <Text style={styles.libraryMuscleGroup}>
+                                  {exercise.muscleGroup.toUpperCase()}
+                                </Text>
+                              </View>
+
+                              <Text style={styles.selectText}>ADD +</Text>
+                            </Pressable>
+                          ))}
+                        </ScrollView>
+                      )}
+                    </View>
+                  )}
+
+                  <View style={styles.customDivider}>
+                    <Text style={styles.customDividerText}>
+                      OR ADD CUSTOM EXERCISE
+                    </Text>
+                  </View>
+
+                  <TextInput
+                    style={styles.input}
+                    placeholder="Exercise name"
+                    placeholderTextColor="#929B9C"
+                    value={newExercise}
+                    onChangeText={setNewExercise}
+                  />
+
+                  <Pressable
+                    style={styles.addExerciseButton}
+                    onPress={addSessionExercise}
+                  >
+                    <Text style={styles.addExerciseText}>
+                      +  ADD CUSTOM EXERCISE
+                    </Text>
+                  </Pressable>
+                </View>
+              )}
             </View>
 
             <Pressable
@@ -815,8 +1234,10 @@ const styles = StyleSheet.create({
   title: {
     color: '#F2F4F4',
     fontSize: 29,
-    marginTop: 25,
     fontFamily: 'Roboto',
+  },
+  workoutTitle: {
+    marginTop: 25,
   },
   subtitle: {
     color: '#929B9C',
@@ -824,6 +1245,16 @@ const styles = StyleSheet.create({
     marginTop: 6,
     marginBottom: 24,
     fontFamily: 'Roboto',
+  },
+  compactTimer: {
+    color: '#929B9C',
+    fontSize: 11,
+    fontWeight: '500',
+    fontVariant: ['tabular-nums'],
+    fontFamily: 'Roboto',
+    letterSpacing: 1,
+    marginTop: 5,
+    marginBottom: 2,
   },
   routineCard: {
     backgroundColor: '#293233',
@@ -870,39 +1301,6 @@ const styles = StyleSheet.create({
     letterSpacing: 1,
     fontFamily: 'Roboto',
   },
-  timerCard: {
-    backgroundColor: '#293233',
-    borderWidth: 1,
-    borderColor: '#465051',
-    borderRadius: 5,
-    padding: 20,
-    alignItems: 'center',
-    marginBottom: 14,
-  },
-  timerLabel: {
-    color: '#929B9C',
-    fontSize: 10,
-    letterSpacing: 2,
-    fontFamily: 'Roboto',
-  },
-  timer: {
-    color: '#F2F4F4',
-    fontSize: 38,
-    fontWeight: '400',
-    marginTop: 10,
-    fontVariant: ['tabular-nums'],
-    fontFamily: 'Roboto',
-  },
-  timerStatus: {
-    color: '#EF4444',
-    fontSize: 9,
-    letterSpacing: 1.5,
-    marginTop: 8,
-    fontWeight: 'bold',
-    fontFamily: 'Roboto',
-  },
-
-  // Rest timer styles.
   restTimerCard: {
     backgroundColor: '#293233',
     borderWidth: 1,
@@ -961,7 +1359,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#202829',
     borderWidth: 1,
     borderColor: '#465051',
-    paddingHorizontal: 12,
+    paddingHorizontal: 8,
     paddingVertical: 13,
     borderRadius: 4,
     alignItems: 'center',
@@ -969,7 +1367,7 @@ const styles = StyleSheet.create({
   },
   restSecondaryText: {
     color: '#F2F4F4',
-    fontSize: 9,
+    fontSize: 8,
     fontWeight: 'bold',
     fontFamily: 'Roboto',
   },
@@ -979,7 +1377,6 @@ const styles = StyleSheet.create({
     marginTop: 12,
     fontFamily: 'Roboto',
   },
-
   exerciseHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -1049,47 +1446,84 @@ const styles = StyleSheet.create({
   },
   columnLabels: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
     marginBottom: 9,
+    transform: [{ translateX: 20 }],
   },
   columnLabel: {
     color: '#929B9C',
-    fontSize: 9,
-    width: '22%',
+    fontSize: 8,
     textAlign: 'center',
     fontFamily: 'Roboto',
+  },
+  setNumberColumn: {
+    width: '8%',
+  },
+  valueColumn: {
+    width: '25%',
+  },
+  checkColumn: {
+    width: '17%',
+  },
+  removeColumn: {
+    width: '12%',
   },
   setRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
     marginBottom: 9,
+    transform: [{ translateX: 20 }],
+  },
+  completedSetRow: {
+    opacity: 0.9,
   },
   setNumber: {
     color: '#F2F4F4',
-    width: '10%',
     textAlign: 'center',
     fontSize: 12,
     fontFamily: 'Roboto',
   },
   setInput: {
-    width: '34%',
     backgroundColor: '#202829',
     borderWidth: 1,
     borderColor: '#465051',
     borderRadius: 4,
-    padding: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 3,
     color: '#F2F4F4',
     textAlign: 'center',
-    fontSize: 13,
+    fontSize: 12,
     fontFamily: 'Roboto',
+    marginHorizontal: '1%',
   },
   previousValue: {
     color: '#929B9C',
   },
+  checkButton: {
+    width: '12%',
+    height: 38,
+    backgroundColor: '#293233',
+    borderWidth: 1,
+    borderColor: '#667172',
+    borderRadius: 5,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginHorizontal: '2%',
+  },
+  checkButtonActive: {
+    backgroundColor: '#22C55E',
+    borderColor: '#22C55E',
+  },
+  checkButtonText: {
+    color: '#929B9C',
+    fontSize: 17,
+    fontWeight: 'bold',
+    fontFamily: 'Roboto',
+  },
+  checkButtonTextActive: {
+    color: '#FFFFFF',
+  },
   removeSetButton: {
-    width: '14%',
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 5,
@@ -1119,8 +1553,79 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#465051',
     borderRadius: 5,
-    padding: 15,
+    padding: 12,
     marginTop: 10,
+  },
+  addExerciseToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: 5,
+  },
+  addExerciseToggleTitle: {
+    color: '#EF4444',
+    fontSize: 11,
+    fontWeight: 'bold',
+    letterSpacing: 1,
+    fontFamily: 'Roboto',
+  },
+  addExerciseToggleSubtitle: {
+    color: '#929B9C',
+    fontSize: 11,
+    marginTop: 5,
+    fontFamily: 'Roboto',
+  },
+  addExerciseToggleArrow: {
+    color: '#EF4444',
+    fontSize: 24,
+    fontFamily: 'Roboto',
+  },
+  addExerciseContent: {
+    marginTop: 12,
+  },
+  libraryToggle: {
+    backgroundColor: '#202829',
+    borderWidth: 1,
+    borderColor: '#465051',
+    borderRadius: 5,
+    padding: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 5,
+  },
+  libraryToggleTitle: {
+    color: '#F2F4F4',
+    fontSize: 11,
+    fontWeight: 'bold',
+    letterSpacing: 1,
+    fontFamily: 'Roboto',
+  },
+  libraryToggleSubtitle: {
+    color: '#929B9C',
+    fontSize: 11,
+    marginTop: 5,
+    fontFamily: 'Roboto',
+  },
+  libraryToggleArrow: {
+    color: '#EF4444',
+    fontSize: 24,
+    fontFamily: 'Roboto',
+  },
+  libraryPanel: {
+    backgroundColor: '#202829',
+    borderWidth: 1,
+    borderColor: '#465051',
+    borderRadius: 5,
+    padding: 12,
+    marginTop: 10,
+  },
+  libraryLabel: {
+    color: '#929B9C',
+    fontSize: 10,
+    letterSpacing: 1,
+    marginBottom: 8,
+    fontFamily: 'Roboto',
   },
   input: {
     backgroundColor: '#202829',
@@ -1131,6 +1636,95 @@ const styles = StyleSheet.create({
     color: '#F2F4F4',
     marginTop: 13,
     marginBottom: 12,
+    fontFamily: 'Roboto',
+  },
+  categoryScroll: {
+    marginBottom: 14,
+  },
+  categoryContent: {
+    gap: 7,
+    paddingRight: 5,
+  },
+  categoryChip: {
+    paddingVertical: 9,
+    paddingHorizontal: 12,
+    borderRadius: 4,
+    backgroundColor: '#293233',
+    borderWidth: 1,
+    borderColor: '#465051',
+  },
+  categoryChipActive: {
+    backgroundColor: '#EF4444',
+    borderColor: '#EF4444',
+  },
+  categoryText: {
+    color: '#B7C0C0',
+    fontSize: 10,
+    fontWeight: 'bold',
+    fontFamily: 'Roboto',
+  },
+  categoryTextActive: {
+    color: '#FFFFFF',
+  },
+  resultCount: {
+    color: '#929B9C',
+    fontSize: 9,
+    letterSpacing: 1,
+    marginBottom: 8,
+    fontFamily: 'Roboto',
+  },
+  noResults: {
+    color: '#929B9C',
+    fontSize: 12,
+    paddingVertical: 15,
+    fontFamily: 'Roboto',
+  },
+  exerciseList: {
+    maxHeight: 240,
+    flexGrow: 0,
+  },
+  libraryItem: {
+    minHeight: 55,
+    borderTopWidth: 1,
+    borderTopColor: '#303839',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 10,
+    gap: 8,
+  },
+  libraryItemText: {
+    flex: 1,
+  },
+  libraryExerciseName: {
+    color: '#F2F4F4',
+    fontSize: 13,
+    fontFamily: 'Roboto',
+  },
+  libraryMuscleGroup: {
+    color: '#929B9C',
+    fontSize: 9,
+    letterSpacing: 1,
+    marginTop: 4,
+    fontFamily: 'Roboto',
+  },
+  selectText: {
+    color: '#EF4444',
+    fontSize: 10,
+    fontWeight: 'bold',
+    fontFamily: 'Roboto',
+  },
+  customDivider: {
+    borderTopWidth: 1,
+    borderTopColor: '#465051',
+    marginTop: 18,
+    marginBottom: 16,
+    paddingTop: 14,
+  },
+  customDividerText: {
+    color: '#929B9C',
+    fontSize: 9,
+    letterSpacing: 1,
     fontFamily: 'Roboto',
   },
   addExerciseButton: {
@@ -1176,7 +1770,6 @@ const styles = StyleSheet.create({
     letterSpacing: 1,
     fontFamily: 'Roboto',
   },
-
   modalOverlay: {
     flex: 1,
     backgroundColor: 'rgba(0, 0, 0, 0.75)',

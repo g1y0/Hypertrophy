@@ -1,5 +1,6 @@
 
 import { useRouter } from 'expo-router';
+import { useState } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -12,8 +13,15 @@ import { useWorkouts } from '../../context/WorkoutContext';
 
 export default function RoutineScreen() {
   const router = useRouter();
-  const { routines } = useWorkouts();
+  const { routines, deleteRoutine } = useWorkouts();
   const insets = useSafeAreaInsets();
+
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+
+  const confirmDelete = (routineId: string) => {
+    deleteRoutine(routineId);
+    setPendingDeleteId(null);
+  };
 
   return (
     <ScrollView
@@ -25,7 +33,6 @@ export default function RoutineScreen() {
       showsVerticalScrollIndicator={false}
     >
       <View style={styles.header}>
-        <Text style={styles.eyebrow}>YOUR TRAINING</Text>
         <Text style={styles.title}>My Routines</Text>
         <Text style={styles.subtitle}>Your saved workout routines.</Text>
       </View>
@@ -43,24 +50,75 @@ export default function RoutineScreen() {
       </Pressable>
 
       {routines.map(routine => (
-        <Pressable
-          key={routine.id}
-          style={styles.card}
-          onPress={() =>
-            router.push({
-              pathname: '/routine-details',
-              params: { routineId: routine.id },
-            })
-          }
-        >
-          <View style={styles.cardContent}>
-            <Text style={styles.name}>{routine.name}</Text>
-            <Text style={styles.description}>
-              {routine.exercises.length} exercises
-            </Text>
+        <View key={routine.id} style={styles.card}>
+          <View style={styles.cardMain}>
+            <Pressable
+              style={styles.cardContent}
+              onPress={() =>
+                router.push({
+                  pathname: '/routine-details',
+                  params: { routineId: routine.id },
+                })
+              }
+            >
+              <Text style={styles.name}>{routine.name}</Text>
+              <Text style={styles.description}>
+                {routine.exercises.length} exercises
+              </Text>
+            </Pressable>
+
+            <View style={styles.actions}>
+              <Pressable
+                style={styles.viewButton}
+                onPress={() =>
+                  router.push({
+                    pathname: '/routine-details',
+                    params: { routineId: routine.id },
+                  })
+                }
+              >
+                <Text style={styles.action}>VIEW  ›</Text>
+              </Pressable>
+
+              <Pressable
+                style={styles.deleteButton}
+                onPress={() =>
+                  setPendingDeleteId(
+                    pendingDeleteId === routine.id ? null : routine.id
+                  )
+                }
+              >
+                <Text style={styles.deleteText}>DELETE</Text>
+              </Pressable>
+            </View>
           </View>
-          <Text style={styles.action}>VIEW  ›</Text>
-        </Pressable>
+
+          {pendingDeleteId === routine.id && (
+            <View style={styles.confirmContainer}>
+              <Text style={styles.confirmTitle}>DELETE ROUTINE?</Text>
+              <Text style={styles.confirmDescription}>
+                Are you sure you want to delete "{routine.name}"?
+                This cannot be undone.
+              </Text>
+
+              <View style={styles.confirmActions}>
+                <Pressable
+                  style={styles.cancelButton}
+                  onPress={() => setPendingDeleteId(null)}
+                >
+                  <Text style={styles.cancelText}>CANCEL</Text>
+                </Pressable>
+
+                <Pressable
+                  style={styles.confirmButton}
+                  onPress={() => confirmDelete(routine.id)}
+                >
+                  <Text style={styles.confirmText}>CONFIRM DELETE</Text>
+                </Pressable>
+              </View>
+            </View>
+          )}
+        </View>
       ))}
 
       {routines.length === 0 && (
@@ -92,7 +150,7 @@ const styles = StyleSheet.create({
     color: '#F2F4F4',
     fontSize: 31,
     fontWeight: '400',
-    marginTop: 10,
+    marginTop: 30,
     fontFamily: 'Roboto',
   },
   subtitle: {
@@ -138,15 +196,18 @@ const styles = StyleSheet.create({
     backgroundColor: '#293233',
     borderWidth: 1,
     borderColor: '#465051',
-    padding: 18,
+    padding: 16,
     borderRadius: 5,
     marginBottom: 10,
+  },
+  cardMain: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
   },
   cardContent: {
     flex: 1,
+    paddingVertical: 3,
   },
   name: {
     color: '#F2F4F4',
@@ -160,8 +221,84 @@ const styles = StyleSheet.create({
     marginTop: 5,
     fontFamily: 'Roboto',
   },
+  actions: {
+    alignItems: 'flex-end',
+    gap: 12,
+    marginLeft: 10,
+  },
+  viewButton: {
+    paddingVertical: 4,
+    paddingHorizontal: 5,
+  },
   action: {
+    color: '#B7C0C0',
+    fontSize: 10,
+    fontWeight: 'bold',
+    letterSpacing: 1,
+    fontFamily: 'Roboto',
+  },
+  deleteButton: {
+    paddingVertical: 7,
+    paddingHorizontal: 10,
+    borderWidth: 1,
+    borderColor: '#8F3A3A',
+    borderRadius: 4,
+  },
+  deleteText: {
     color: '#EF4444',
+    fontSize: 9,
+    fontWeight: 'bold',
+    letterSpacing: 1,
+    fontFamily: 'Roboto',
+  },
+  confirmContainer: {
+    marginTop: 16,
+    paddingTop: 14,
+    borderTopWidth: 1,
+    borderTopColor: '#465051',
+  },
+  confirmTitle: {
+    color: '#EF4444',
+    fontSize: 11,
+    fontWeight: 'bold',
+    letterSpacing: 1.5,
+    fontFamily: 'Roboto',
+  },
+  confirmDescription: {
+    color: '#B7C0C0',
+    fontSize: 12,
+    lineHeight: 18,
+    marginTop: 7,
+    fontFamily: 'Roboto',
+  },
+  confirmActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 10,
+    marginTop: 14,
+  },
+  cancelButton: {
+    paddingVertical: 11,
+    paddingHorizontal: 14,
+    borderWidth: 1,
+    borderColor: '#465051',
+    borderRadius: 4,
+  },
+  cancelText: {
+    color: '#B7C0C0',
+    fontSize: 10,
+    fontWeight: 'bold',
+    letterSpacing: 1,
+    fontFamily: 'Roboto',
+  },
+  confirmButton: {
+    paddingVertical: 11,
+    paddingHorizontal: 14,
+    backgroundColor: '#EF4444',
+    borderRadius: 4,
+  },
+  confirmText: {
+    color: '#FFFFFF',
     fontSize: 10,
     fontWeight: 'bold',
     letterSpacing: 1,

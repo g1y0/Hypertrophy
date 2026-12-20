@@ -1,3 +1,4 @@
+
 {
   "expo": {
     "name": "Hypertrophy",
@@ -8,17 +9,19 @@
     "scheme": "hypertrophy",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "icon": "./assets/expo.icon"
+      "icon": "./assets/expo.icon",
+      "bundleIdentifier": "com.g1o.Hypertrophy"
     },
     "android": {
       "adaptiveIcon": {
         "backgroundColor": "#202829",
         "foregroundImage": "./assets/images/icon.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "package": "com.g1o.Hypertrophy"
     },
     "web": {
-      "output": "server",
+      "output": "single",
       "favicon": "./assets/images/favicon.png"
     },
     "plugins": [
@@ -30,11 +33,29 @@
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 76
         }
+      ],
+      "expo-notifications",
+      [
+        "expo-widgets",
+        {
+          "enablePushNotifications": true,
+          "enableAndroid": true
+        }
       ]
     ],
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
+    },
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "53c8a3de-06b9-4570-b01d-8c85ca42434f"
+      }
     }
   }
 }
