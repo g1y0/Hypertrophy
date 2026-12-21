@@ -1,21 +1,23 @@
-#Hypertrophy
+# Hypertrophy
 
-Hypertrophy is a workout tracking app built with React Native and Expo. It helps users organize their workout routines, track their training sessions, and monitor their progress through a simple and clean interface.
+**Hypertrophy** is a workout tracking app built with React Native and Expo. It helps users organize workout routines, track training sessions, and monitor their fitness progress through a clean and simple interface.
 
-Features
+## Features
 
 - Create and manage workout routines
-- Built-in exercise library with search and muscle group filters
+- Built-in exercise library
+- Search exercises by name
+- Filter exercises by muscle group
 - Track sets, reps, and weights
-- Save workout history
+- Save and view workout history
 - View previous workout performance
 - Resume active workouts
 - Built-in rest timer
-- Statistics and workout tracking
-- Local data storage using AsyncStorage
+- Workout statistics
+- Local data storage
 - Dark-themed interface
 
-Built With
+## Built With
 
 - React Native
 - Expo
@@ -23,32 +25,32 @@ Built With
 - Expo Router
 - AsyncStorage
 
-Installation
+## Installation
 
 Clone the repository:
 
-git clone https://github.com/g1y0/Hypertrophy.git
+    git clone https://github.com/g1y0/Hypertrophy.git
 
-Navigate to the project folder:
+Navigate to the project directory:
 
-cd Hypertrophy
+    cd Hypertrophy
 
 Install dependencies:
 
-npm install
+    npm install
 
 Start the development server:
 
-npx expo start
+    npx expo start
 
-Platform
+## Platform
 
 Currently developed for Android.
 
-Status
+## Project Status
 
 Hypertrophy is an ongoing personal project. New features, improvements, and visual updates are still in development.
 
 ---
 
-Built with React Native and Expo.
+**Built with React Native and Expo.**
