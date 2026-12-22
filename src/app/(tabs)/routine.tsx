@@ -9,18 +9,37 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import CustomAlert from '../../components/CustomAlert';
 import { useWorkouts } from '../../context/WorkoutContext';
+
+type Notification = {
+  title: string;
+  message: string;
+  buttonText: string;
+  secondaryButtonText?: string;
+  onConfirm?: () => void;
+};
 
 export default function RoutineScreen() {
   const router = useRouter();
   const { routines, deleteRoutine } = useWorkouts();
   const insets = useSafeAreaInsets();
 
-  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const [notification, setNotification] = useState<Notification | null>(null);
 
   const confirmDelete = (routineId: string) => {
     deleteRoutine(routineId);
-    setPendingDeleteId(null);
+    setNotification(null);
+  };
+
+  const showDeleteConfirmation = (routineId: string, routineName: string) => {
+    setNotification({
+      title: 'Delete Routine',
+      message: `Are you sure you want to delete "${routineName}"? This cannot be undone.`,
+      buttonText: 'DELETE',
+      secondaryButtonText: 'CANCEL',
+      onConfirm: () => confirmDelete(routineId),
+    });
   };
 
   return (
@@ -83,41 +102,13 @@ export default function RoutineScreen() {
               <Pressable
                 style={styles.deleteButton}
                 onPress={() =>
-                  setPendingDeleteId(
-                    pendingDeleteId === routine.id ? null : routine.id
-                  )
+                  showDeleteConfirmation(routine.id, routine.name)
                 }
               >
                 <Text style={styles.deleteText}>DELETE</Text>
               </Pressable>
             </View>
           </View>
-
-          {pendingDeleteId === routine.id && (
-            <View style={styles.confirmContainer}>
-              <Text style={styles.confirmTitle}>DELETE ROUTINE?</Text>
-              <Text style={styles.confirmDescription}>
-                Are you sure you want to delete "{routine.name}"?
-                This cannot be undone.
-              </Text>
-
-              <View style={styles.confirmActions}>
-                <Pressable
-                  style={styles.cancelButton}
-                  onPress={() => setPendingDeleteId(null)}
-                >
-                  <Text style={styles.cancelText}>CANCEL</Text>
-                </Pressable>
-
-                <Pressable
-                  style={styles.confirmButton}
-                  onPress={() => confirmDelete(routine.id)}
-                >
-                  <Text style={styles.confirmText}>CONFIRM DELETE</Text>
-                </Pressable>
-              </View>
-            </View>
-          )}
         </View>
       ))}
 
@@ -126,6 +117,16 @@ export default function RoutineScreen() {
       )}
 
       <View style={{ height: 25 }} />
+
+      <CustomAlert
+        visible={notification !== null}
+        title={notification?.title ?? ''}
+        message={notification?.message ?? ''}
+        buttonText={notification?.buttonText ?? 'OK'}
+        secondaryButtonText={notification?.secondaryButtonText}
+        onClose={() => setNotification(null)}
+        onConfirm={notification?.onConfirm}
+      />
     </ScrollView>
   );
 }
@@ -247,59 +248,6 @@ const styles = StyleSheet.create({
   deleteText: {
     color: '#EF4444',
     fontSize: 9,
-    fontWeight: 'bold',
-    letterSpacing: 1,
-    fontFamily: 'Roboto',
-  },
-  confirmContainer: {
-    marginTop: 16,
-    paddingTop: 14,
-    borderTopWidth: 1,
-    borderTopColor: '#465051',
-  },
-  confirmTitle: {
-    color: '#EF4444',
-    fontSize: 11,
-    fontWeight: 'bold',
-    letterSpacing: 1.5,
-    fontFamily: 'Roboto',
-  },
-  confirmDescription: {
-    color: '#B7C0C0',
-    fontSize: 12,
-    lineHeight: 18,
-    marginTop: 7,
-    fontFamily: 'Roboto',
-  },
-  confirmActions: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    gap: 10,
-    marginTop: 14,
-  },
-  cancelButton: {
-    paddingVertical: 11,
-    paddingHorizontal: 14,
-    borderWidth: 1,
-    borderColor: '#465051',
-    borderRadius: 4,
-  },
-  cancelText: {
-    color: '#B7C0C0',
-    fontSize: 10,
-    fontWeight: 'bold',
-    letterSpacing: 1,
-    fontFamily: 'Roboto',
-  },
-  confirmButton: {
-    paddingVertical: 11,
-    paddingHorizontal: 14,
-    backgroundColor: '#EF4444',
-    borderRadius: 4,
-  },
-  confirmText: {
-    color: '#FFFFFF',
-    fontSize: 10,
     fontWeight: 'bold',
     letterSpacing: 1,
     fontFamily: 'Roboto',

@@ -1,10 +1,9 @@
-
+import { useAudioPlayer } from 'expo-audio';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Animated,
   BackHandler,
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -13,6 +12,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import CustomAlert from '../components/CustomAlert';
 import {
   Routine,
   SessionExercise,
@@ -213,6 +213,10 @@ export default function StartTrainingScreen() {
   const [editedRepIds, setEditedRepIds] = useState<string[]>([]);
   const [weightDrafts, setWeightDrafts] = useState<Record<string, string>>({});
 
+  const [exerciseWeightUnits, setExerciseWeightUnits] = useState<
+    Record<string, 'kg' | 'lbs'>
+  >({});
+
   const [libraryVisible, setLibraryVisible] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedGroup, setSelectedGroup] = useState('All');
@@ -227,6 +231,44 @@ export default function StartTrainingScreen() {
 
   const backButtonScale = useRef(new Animated.Value(1)).current;
   const backButtonOpacity = useRef(new Animated.Value(1)).current;
+
+  // Sound played when a set is marked as completed.
+  const setCompletePlayer = useAudioPlayer(
+    require('../../assets/sounds/set-complete.wav')
+  );
+
+  // Each set gets its own checkmark animation.
+  const setCheckAnimations = useRef<Record<string, Animated.Value>>({});
+
+  const getSetCheckAnimation = (setId: string) => {
+    if (!setCheckAnimations.current[setId]) {
+      setCheckAnimations.current[setId] = new Animated.Value(1);
+    }
+
+    return setCheckAnimations.current[setId];
+  };
+
+  const animateSetCheck = (setId: string) => {
+    const animation = getSetCheckAnimation(setId);
+
+    animation.stopAnimation();
+    animation.setValue(1);
+
+    Animated.sequence([
+      Animated.spring(animation, {
+        toValue: 0.78,
+        useNativeDriver: true,
+        speed: 35,
+        bounciness: 3,
+      }),
+      Animated.spring(animation, {
+        toValue: 1,
+        useNativeDriver: true,
+        speed: 22,
+        bounciness: 9,
+      }),
+    ]).start();
+  };
 
   const animateBackPress = (pressed: boolean) => {
     Animated.parallel([
@@ -255,6 +297,30 @@ export default function StartTrainingScreen() {
 
     return matchesGroup && matchesSearch;
   });
+
+  const getExerciseUnit = (exerciseId: string): 'kg' | 'lbs' => {
+    return exerciseWeightUnits[exerciseId] ?? weightUnit;
+  };
+
+  const toggleExerciseUnit = (exercise: SessionExercise) => {
+    const currentUnit = getExerciseUnit(exercise.id);
+    const nextUnit = currentUnit === 'kg' ? 'lbs' : 'kg';
+
+    setExerciseWeightUnits(current => ({
+      ...current,
+      [exercise.id]: nextUnit,
+    }));
+
+    setWeightDrafts(current => {
+      const updated = { ...current };
+
+      exercise.sets.forEach(set => {
+        delete updated[set.id];
+      });
+
+      return updated;
+    });
+  };
 
   useEffect(() => {
     if (!activeWorkout || selected) return;
@@ -353,6 +419,8 @@ export default function StartTrainingScreen() {
 
     setSelected(routine);
     setSessionExercises(session);
+
+    setExerciseWeightUnits({});
 
     setPreviousSetIds(
       previousWorkout
@@ -495,11 +563,19 @@ export default function StartTrainingScreen() {
     );
   };
 
+  // Animate every checkmark press and play sound only when completing a set.
   const toggleSetCompleted = (
     exerciseId: string,
     setId: string,
     completed: boolean
   ) => {
+    animateSetCheck(setId);
+
+    if (completed) {
+      setCompletePlayer.seekTo(0);
+      setCompletePlayer.play();
+    }
+
     updateSet(exerciseId, setId, { completed });
   };
 
@@ -543,6 +619,8 @@ export default function StartTrainingScreen() {
       delete updated[setId];
       return updated;
     });
+
+    delete setCheckAnimations.current[setId];
   };
 
   const removeExercise = (exerciseId: string) => {
@@ -633,6 +711,7 @@ export default function StartTrainingScreen() {
         setEditedWeightIds([]);
         setEditedRepIds([]);
         setWeightDrafts({});
+        setExerciseWeightUnits({});
         setAddExerciseVisible(false);
 
         router.back();
@@ -651,19 +730,26 @@ export default function StartTrainingScreen() {
       String(today.getDate()).padStart(2, '0'),
     ].join('-');
 
+    const completedExercises = sessionExercises
+      .map(exercise => ({
+        ...exercise,
+        sets: exercise.sets.filter(set => set.completed),
+      }))
+      .filter(exercise => exercise.sets.length > 0);
+
     const record: WorkoutRecord = {
       id: Date.now().toString(),
       routineName: selected.name,
       date,
       duration: Math.floor((Date.now() - sessionStart) / 1000),
-      exercises: sessionExercises,
+      exercises: completedExercises,
     };
 
     saveWorkout(record);
 
     setNotification({
       title: 'WORKOUT COMPLETED',
-      message: 'Your workout has been successfully recorded.',
+      message: 'Your completed sets have been successfully recorded.',
       buttonText: 'DONE',
       onConfirm: () => router.replace('/'),
     });
@@ -749,7 +835,8 @@ export default function StartTrainingScreen() {
                     {restTimer.running
                       ? 'REST IN PROGRESS'
                       : restTimer.active
-                    }
+                        ? 'REST PAUSED'
+                        : 'READY'}
                   </Text>
                 </View>
 
@@ -826,15 +913,47 @@ export default function StartTrainingScreen() {
                   <Text style={[styles.columnLabel, styles.setNumberColumn]}>
                     SET
                   </Text>
-                  <Text style={[styles.columnLabel, styles.valueColumn]}>
-                    WEIGHT ({weightUnit.toUpperCase()})
-                  </Text>
+
+                  <View style={[styles.weightHeader, styles.valueColumn]}>
+                    <Text style={styles.columnLabel}>WEIGHT</Text>
+
+                    <View style={styles.unitToggle}>
+                      {(['kg', 'lbs'] as const).map(unit => {
+                        const active = getExerciseUnit(exercise.id) === unit;
+
+                        return (
+                          <Pressable
+                            key={unit}
+                            onPress={() => {
+                              if (!active) toggleExerciseUnit(exercise);
+                            }}
+                            style={[
+                              styles.unitOption,
+                              active && styles.unitOptionActive,
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.unitOptionText,
+                                active && styles.unitOptionTextActive,
+                              ]}
+                            >
+                              {unit.toUpperCase()}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  </View>
+
                   <Text style={[styles.columnLabel, styles.valueColumn]}>
                     REPS
                   </Text>
+
                   <Text style={[styles.columnLabel, styles.checkColumn]}>
                     DONE
                   </Text>
+
                   <Text style={[styles.columnLabel, styles.removeColumn]} />
                 </View>
 
@@ -866,7 +985,10 @@ export default function StartTrainingScreen() {
                           ? weightDrafts[set.id]
                           : set.weight === 0
                             ? ''
-                            : formatWeight(set.weight, weightUnit)
+                            : formatWeight(
+                                set.weight,
+                                getExerciseUnit(exercise.id)
+                              )
                       }
                       onFocus={() => {
                         const isPrevious = previousSetIds.includes(set.id);
@@ -883,7 +1005,10 @@ export default function StartTrainingScreen() {
                             [set.id]:
                               set.weight === 0
                                 ? ''
-                                : formatWeight(set.weight, weightUnit),
+                                : formatWeight(
+                                    set.weight,
+                                    getExerciseUnit(exercise.id)
+                                  ),
                           }));
                         }
                       }}
@@ -899,7 +1024,13 @@ export default function StartTrainingScreen() {
                           weight:
                             value.trim() === '' || Number.isNaN(parsed)
                               ? 0
-                              : Math.max(0, storeWeight(parsed, weightUnit)),
+                              : Math.max(
+                                  0,
+                                  storeWeight(
+                                    parsed,
+                                    getExerciseUnit(exercise.id)
+                                  )
+                                ),
                         });
                       }}
                       onBlur={() => {
@@ -936,28 +1067,39 @@ export default function StartTrainingScreen() {
                       }
                     />
 
-                    <Pressable
+                    <Animated.View
                       style={[
-                        styles.checkButton,
-                        set.completed && styles.checkButtonActive,
+                        styles.checkButtonAnimationContainer,
+                        {
+                          transform: [
+                            { scale: getSetCheckAnimation(set.id) },
+                          ],
+                        },
                       ]}
-                      onPress={() =>
-                        toggleSetCompleted(
-                          exercise.id,
-                          set.id,
-                          !set.completed
-                        )
-                      }
                     >
-                      <Text
+                      <Pressable
                         style={[
-                          styles.checkButtonText,
-                          set.completed && styles.checkButtonTextActive,
+                          styles.checkButton,
+                          set.completed && styles.checkButtonActive,
                         ]}
+                        onPress={() =>
+                          toggleSetCompleted(
+                            exercise.id,
+                            set.id,
+                            !set.completed
+                          )
+                        }
                       >
-                        ✓
-                      </Text>
-                    </Pressable>
+                        <Text
+                          style={[
+                            styles.checkButtonText,
+                            set.completed && styles.checkButtonTextActive,
+                          ]}
+                        >
+                          ✓
+                        </Text>
+                      </Pressable>
+                    </Animated.View>
 
                     <Pressable
                       style={[styles.removeSetButton, styles.removeColumn]}
@@ -1158,55 +1300,15 @@ export default function StartTrainingScreen() {
         <View style={{ height: 35 }} />
       </ScrollView>
 
-      <Modal
+      <CustomAlert
         visible={notification !== null}
-        transparent
-        animationType="fade"
-        statusBarTranslucent
-        onRequestClose={() => setNotification(null)}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.notificationCard}>
-            <View style={styles.notificationAccent} />
-
-            <Text style={styles.notificationEyebrow}>
-              HYPERTROPHY
-            </Text>
-
-            <Text style={styles.notificationTitle}>
-              {notification?.title}
-            </Text>
-
-            <Text style={styles.notificationMessage}>
-              {notification?.message}
-            </Text>
-
-            <Pressable
-              style={styles.notificationButton}
-              onPress={() => {
-                const action = notification?.onConfirm;
-                setNotification(null);
-                action?.();
-              }}
-            >
-              <Text style={styles.notificationButtonText}>
-                {notification?.buttonText}
-              </Text>
-            </Pressable>
-
-            {notification?.secondaryButtonText && (
-              <Pressable
-                style={styles.notificationSecondaryButton}
-                onPress={() => setNotification(null)}
-              >
-                <Text style={styles.notificationSecondaryText}>
-                  {notification.secondaryButtonText}
-                </Text>
-              </Pressable>
-            )}
-          </View>
-        </View>
-      </Modal>
+        title={notification?.title ?? ''}
+        message={notification?.message ?? ''}
+        buttonText={notification?.buttonText ?? 'OK'}
+        secondaryButtonText={notification?.secondaryButtonText}
+        onClose={() => setNotification(null)}
+        onConfirm={notification?.onConfirm}
+      />
     </>
   );
 }
@@ -1468,6 +1570,38 @@ const styles = StyleSheet.create({
   removeColumn: {
     width: '12%',
   },
+
+  weightHeader: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+  },
+  unitToggle: {
+    flexDirection: 'row',
+    backgroundColor: '#202829',
+    borderRadius: 4,
+    padding: 2,
+    borderWidth: 1,
+    borderColor: '#465051',
+  },
+  unitOption: {
+    paddingVertical: 4,
+    paddingHorizontal: 6,
+    borderRadius: 3,
+  },
+  unitOptionActive: {
+    backgroundColor: '#EF4444',
+  },
+  unitOptionText: {
+    color: '#929B9C',
+    fontSize: 8,
+    fontWeight: 'bold',
+    fontFamily: 'Roboto',
+  },
+  unitOptionTextActive: {
+    color: '#FFFFFF',
+  },
+
   setRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1499,16 +1633,22 @@ const styles = StyleSheet.create({
   previousValue: {
     color: '#929B9C',
   },
-  checkButton: {
+
+  // Animation wrapper preserves the original checkmark column width.
+  checkButtonAnimationContainer: {
     width: '12%',
     height: 38,
+    marginHorizontal: '2%',
+  },
+  checkButton: {
+    width: '100%',
+    height: '100%',
     backgroundColor: '#293233',
     borderWidth: 1,
     borderColor: '#667172',
     borderRadius: 5,
     alignItems: 'center',
     justifyContent: 'center',
-    marginHorizontal: '2%',
   },
   checkButtonActive: {
     backgroundColor: '#22C55E',
@@ -1767,77 +1907,6 @@ const styles = StyleSheet.create({
     color: '#EF7777',
     fontWeight: 'bold',
     fontSize: 11,
-    letterSpacing: 1,
-    fontFamily: 'Roboto',
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.75)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 25,
-  },
-  notificationCard: {
-    width: '100%',
-    backgroundColor: '#293233',
-    borderWidth: 1,
-    borderColor: '#465051',
-    borderRadius: 7,
-    padding: 24,
-    overflow: 'hidden',
-  },
-  notificationAccent: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    height: 3,
-    backgroundColor: '#EF4444',
-  },
-  notificationEyebrow: {
-    color: '#929B9C',
-    fontSize: 9,
-    letterSpacing: 2,
-    fontWeight: 'bold',
-    marginBottom: 12,
-    fontFamily: 'Roboto',
-  },
-  notificationTitle: {
-    color: '#F2F4F4',
-    fontSize: 21,
-    fontWeight: 'bold',
-    marginBottom: 10,
-    fontFamily: 'Roboto',
-  },
-  notificationMessage: {
-    color: '#AAB3B3',
-    fontSize: 13,
-    lineHeight: 20,
-    marginBottom: 22,
-    fontFamily: 'Roboto',
-  },
-  notificationButton: {
-    backgroundColor: '#EF4444',
-    padding: 14,
-    borderRadius: 4,
-    alignItems: 'center',
-  },
-  notificationButtonText: {
-    color: '#FFFFFF',
-    fontSize: 11,
-    fontWeight: 'bold',
-    letterSpacing: 1,
-    fontFamily: 'Roboto',
-  },
-  notificationSecondaryButton: {
-    padding: 13,
-    alignItems: 'center',
-    marginTop: 5,
-  },
-  notificationSecondaryText: {
-    color: '#929B9C',
-    fontSize: 10,
-    fontWeight: 'bold',
     letterSpacing: 1,
     fontFamily: 'Roboto',
   },

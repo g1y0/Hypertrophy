@@ -7,22 +7,32 @@ import { useWorkouts } from '../context/WorkoutContext';
 
 const NOTIFICATION_ID = 'hypertrophy-active-workout';
 
-function formatTime(totalSeconds: number) {
-  const safeSeconds = Math.max(0, Math.floor(totalSeconds));
+const KG_TO_LBS = 2.2046226218;
 
-  const hours = Math.floor(safeSeconds / 3600);
-  const minutes = Math.floor((safeSeconds % 3600) / 60);
-  const seconds = safeSeconds % 60;
+function formatWeight(weight: number, unit: 'kg' | 'lbs') {
+  const converted = unit === 'lbs'
+    ? weight * KG_TO_LBS
+    : weight;
 
-  return [
-    hours.toString().padStart(2, '0'),
-    minutes.toString().padStart(2, '0'),
-    seconds.toString().padStart(2, '0'),
-  ].join(':');
+  return Number(converted.toFixed(2)).toString();
+}
+
+function formatRestTime(seconds: number) {
+  const safeSeconds = Math.max(0, Math.floor(seconds));
+  const minutes = Math.floor(safeSeconds / 60);
+  const remainingSeconds = safeSeconds % 60;
+
+  return `${String(minutes).padStart(2, '0')}:${String(
+    remainingSeconds
+  ).padStart(2, '0')}`;
 }
 
 export default function WorkoutNotificationManager() {
-  const { activeWorkout, restTimer } = useWorkouts();
+  const {
+    activeWorkout,
+    restTimer,
+    weightUnit,
+  } = useWorkouts();
 
   const permissionRef = useRef<boolean | null>(null);
 
@@ -30,12 +40,10 @@ export default function WorkoutNotificationManager() {
     if (Platform.OS !== 'android') return;
 
     // Expo Go does not contain the native ExpoWidgets module.
-    // Skip native workout notifications during development (Expo Go).
-// Production APKs will continue using the notification feature.
-if (__DEV__) {
-  console.log('Workout notifications disabled in development.');
-  return;
-}
+    if (__DEV__) {
+      console.log('Workout notifications disabled in development.');
+      return;
+    }
 
     let disposed = false;
 
@@ -43,14 +51,12 @@ if (__DEV__) {
       if (disposed) return;
 
       try {
-        // Load the native notification module only in a compatible build.
         const { WorkoutNotification } = await import(
           '../notifications/workoutNotification.android'
         );
 
         if (disposed) return;
 
-        // Remove the notification when there is no active workout.
         if (!activeWorkout) {
           const existing = await WorkoutNotification.get(
             NOTIFICATION_ID
@@ -82,42 +88,79 @@ if (__DEV__) {
           if (!granted) return;
         }
 
-        // Calculate workout duration.
-        const startedAt = new Date(
-          activeWorkout.startedAt
-        ).getTime();
+        // Find the first unfinished set.
+        const currentExercise =
+          activeWorkout.exercises.find(exercise =>
+            exercise.sets.some(set => !set.completed)
+          ) ??
+          activeWorkout.exercises[
+            activeWorkout.exercises.length - 1
+          ];
 
-        const elapsedSeconds = Math.floor(
-          (Date.now() - startedAt) / 1000
-        );
+        const currentSetIndex = currentExercise
+          ? currentExercise.sets.findIndex(set => !set.completed)
+          : -1;
 
-        const elapsedText = formatTime(elapsedSeconds);
+        const currentSet =
+          currentExercise && currentExercise.sets.length > 0
+            ? currentExercise.sets[
+                currentSetIndex >= 0
+                  ? currentSetIndex
+                  : currentExercise.sets.length - 1
+              ]
+            : null;
 
-        // Calculate remaining rest time.
-        let restText = 'Not active';
+        const exerciseName =
+          currentExercise?.name ?? activeWorkout.routineName;
+
+        let setText = 'Workout in progress';
+
+        if (currentSet && currentExercise) {
+          const displayedWeight = formatWeight(
+            currentSet.weight,
+            weightUnit
+          );
+
+          const displayedSetNumber =
+            currentSetIndex >= 0
+              ? currentSetIndex + 1
+              : currentExercise.sets.length;
+
+          setText =
+            `${displayedWeight} ${weightUnit} × ${currentSet.reps}` +
+            ` · (${displayedSetNumber} of ${currentExercise.sets.length})`;
+        } else if (
+          currentExercise &&
+          currentExercise.sets.length === 0
+        ) {
+          setText = 'No sets added';
+        } else if (activeWorkout.exercises.length > 0) {
+          setText = 'All sets completed';
+        }
+
+        // Only display the rest timer when it is active.
+        let restText = '';
 
         if (restTimer?.active) {
           let remainingSeconds = restTimer.remainingSeconds;
 
           if (restTimer.running && restTimer.endTime) {
-            const endTime = new Date(
-              restTimer.endTime
-            ).getTime();
-
             remainingSeconds = Math.max(
               0,
-              Math.ceil((endTime - Date.now()) / 1000)
+              Math.ceil(
+                (restTimer.endTime - Date.now()) / 1000
+              )
             );
           }
 
           restText = restTimer.running
-            ? formatTime(remainingSeconds)
-            : `Paused · ${formatTime(remainingSeconds)}`;
+            ? `REST TIMER · ${formatRestTime(remainingSeconds)}`
+            : `REST PAUSED · ${formatRestTime(remainingSeconds)}`;
         }
 
         const props = {
-          routineName: activeWorkout.routineName,
-          elapsedText,
+          exerciseName,
+          setText,
           restText,
         };
 
@@ -127,12 +170,11 @@ if (__DEV__) {
           autoCancel: false,
           alertOnlyOnce: true,
           color: '#EF4444',
-          title: 'Hypertrophy · Workout active',
-          text: `${activeWorkout.routineName} · ${elapsedText}`,
+          title: 'Hypertrophy',
+          text: `${exerciseName} · ${setText}`,
           url: 'hypertrophy://start-training',
         };
 
-        // Update an existing notification or create a new one.
         const existing = await WorkoutNotification.get(
           NOTIFICATION_ID
         );
@@ -145,10 +187,7 @@ if (__DEV__) {
           await WorkoutNotification.post(props, options);
         }
       } catch (error) {
-        console.warn(
-          'Workout notification error:',
-          error
-        );
+        console.warn('Workout notification error:', error);
       }
     }
 
@@ -162,7 +201,7 @@ if (__DEV__) {
       disposed = true;
       clearInterval(interval);
     };
-  }, [activeWorkout, restTimer]);
+  }, [activeWorkout, restTimer, weightUnit]);
 
   return null;
 }
