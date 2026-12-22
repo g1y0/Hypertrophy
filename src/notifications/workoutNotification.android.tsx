@@ -1,11 +1,14 @@
 
-import { Column, Row, Text } from '@expo/ui/jetpack-compose';
-import { fillMaxWidth, paddingAll } from '@expo/ui/jetpack-compose/modifiers';
+import { Column, Text } from '@expo/ui/jetpack-compose';
+import {
+  fillMaxWidth,
+  paddingAll,
+} from '@expo/ui/jetpack-compose/modifiers';
 import { createCustomNotification } from 'expo-widgets';
 
 export type WorkoutNotificationProps = {
-  routineName: string;
-  elapsedText: string;
+  exerciseName: string;
+  setText: string;
   restText: string;
 };
 
@@ -16,77 +19,64 @@ export const WorkoutNotification = createCustomNotification(
 
     return {
       collapsed: (
-        <Row
-          verticalAlignment="center"
-          horizontalArrangement="spaceBetween"
-          modifiers={[fillMaxWidth(), paddingAll(12)]}
-        >
-          <Column verticalArrangement={{ spacedBy: 3 }}>
-            <Text
-              color="#EF4444"
-              style={{ fontSize: 11, fontWeight: 'bold' }}
-            >
-              HYPERTROPHY
-            </Text>
-
-            <Text
-              color="#FFFFFF"
-              style={{ fontSize: 14, fontWeight: 'bold' }}
-            >
-              {props.routineName}
-            </Text>
-          </Column>
-
-          <Column horizontalAlignment="end">
-            <Text color="#FFFFFF" style={{ fontSize: 14 }}>
-              {props.elapsedText}
-            </Text>
-
-            <Text color="#B0B8B9" style={{ fontSize: 11 }}>
-              Workout active
-            </Text>
-          </Column>
-        </Row>
-      ),
-
-      expanded: (
         <Column
-          verticalArrangement={{ spacedBy: 8 }}
-          modifiers={[fillMaxWidth(), paddingAll(16)]}
+          verticalArrangement={{ spacedBy: 5 }}
+          modifiers={[fillMaxWidth(), paddingAll(14)]}
         >
           <Text
             color="#EF4444"
-            style={{ fontSize: 12, fontWeight: 'bold' }}
+            style={{ fontSize: 10, fontWeight: 'bold' }}
           >
-            HYPERTROPHY · WORKOUT ACTIVE
+            HYPERTROPHY
           </Text>
 
           <Text
             color="#FFFFFF"
-            style={{ fontSize: 18, fontWeight: 'bold' }}
+            style={{ fontSize: 16, fontWeight: 'bold' }}
           >
-            {props.routineName}
+            {props.exerciseName}
           </Text>
 
-          <Text color="#B0B8B9" style={{ fontSize: 13 }}>
-            WORKOUT DURATION
+          <Text color="#D0D0D0" style={{ fontSize: 13 }}>
+            {props.setText}
           </Text>
 
-          <Text color="#FFFFFF" style={{ fontSize: 16 }}>
-            {props.elapsedText}
+          {props.restText !== '' && (
+            <Text color="#B0B8B9" style={{ fontSize: 12 }}>
+              {props.restText}
+            </Text>
+          )}
+        </Column>
+      ),
+
+      expanded: (
+        <Column
+          verticalArrangement={{ spacedBy: 7 }}
+          modifiers={[fillMaxWidth(), paddingAll(16)]}
+        >
+          <Text
+            color="#EF4444"
+            style={{ fontSize: 11, fontWeight: 'bold' }}
+          >
+            HYPERTROPHY
           </Text>
 
-          <Text color="#B0B8B9" style={{ fontSize: 13 }}>
-            REST TIMER
+          <Text
+            color="#FFFFFF"
+            style={{ fontSize: 19, fontWeight: 'bold' }}
+          >
+            {props.exerciseName}
           </Text>
 
-          <Text color="#FFFFFF" style={{ fontSize: 16 }}>
-            {props.restText}
+          <Text color="#D0D0D0" style={{ fontSize: 15 }}>
+            {props.setText}
           </Text>
 
-          <Text color="#929B9C" style={{ fontSize: 11 }}>
-            Tap to return to your workout
-          </Text>
+          {props.restText !== '' && (
+            <Text color="#B0B8B9" style={{ fontSize: 13 }}>
+              {props.restText}
+            </Text>
+          )}
         </Column>
       ),
     };

@@ -2,7 +2,6 @@
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import {
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -11,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import CustomAlert from '../components/CustomAlert';
 import { Exercise, useWorkouts } from '../context/WorkoutContext';
 
 type MuscleGroup =
@@ -462,44 +462,14 @@ export default function CreateRoutineScreen() {
         <View style={{ height: 20 }} />
       </ScrollView>
 
-      <Modal
-        transparent
+      <CustomAlert
         visible={notification !== null}
-        animationType="fade"
-        statusBarTranslucent
-        onRequestClose={() => setNotification(null)}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.notificationCard}>
-            <View style={styles.notificationAccent} />
-
-            <Text style={styles.notificationEyebrow}>
-              HYPERTROPHY
-            </Text>
-
-            <Text style={styles.notificationTitle}>
-              {notification?.title}
-            </Text>
-
-            <Text style={styles.notificationMessage}>
-              {notification?.message}
-            </Text>
-
-            <Pressable
-              style={styles.notificationButton}
-              onPress={() => {
-                const confirmAction = notification?.onConfirm;
-                setNotification(null);
-                confirmAction?.();
-              }}
-            >
-              <Text style={styles.notificationButtonText}>
-                {notification?.buttonText}
-              </Text>
-            </Pressable>
-          </View>
-        </View>
-      </Modal>
+        title={notification?.title ?? ''}
+        message={notification?.message ?? ''}
+        buttonText={notification?.buttonText ?? 'OK'}
+        onClose={() => setNotification(null)}
+        onConfirm={notification?.onConfirm}
+      />
     </>
   );
 }
@@ -798,67 +768,6 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontWeight: 'bold',
     fontSize: 12,
-    letterSpacing: 1,
-    fontFamily: 'Roboto',
-  },
-
-  // Custom notification modal
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.75)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 25,
-  },
-  notificationCard: {
-    width: '100%',
-    backgroundColor: '#293233',
-    borderWidth: 1,
-    borderColor: '#465051',
-    borderRadius: 8,
-    padding: 22,
-    overflow: 'hidden',
-  },
-  notificationAccent: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    height: 3,
-    backgroundColor: '#EF4444',
-  },
-  notificationEyebrow: {
-    color: '#929B9C',
-    fontSize: 9,
-    letterSpacing: 2,
-    fontFamily: 'Roboto',
-    marginBottom: 12,
-  },
-  notificationTitle: {
-    color: '#F2F4F4',
-    fontSize: 20,
-    fontWeight: 'bold',
-    letterSpacing: 0.5,
-    fontFamily: 'Roboto',
-  },
-  notificationMessage: {
-    color: '#929B9C',
-    fontSize: 13,
-    lineHeight: 20,
-    marginTop: 10,
-    fontFamily: 'Roboto',
-  },
-  notificationButton: {
-    backgroundColor: '#EF4444',
-    padding: 14,
-    borderRadius: 5,
-    alignItems: 'center',
-    marginTop: 22,
-  },
-  notificationButtonText: {
-    color: '#FFFFFF',
-    fontSize: 11,
-    fontWeight: 'bold',
     letterSpacing: 1,
     fontFamily: 'Roboto',
   },

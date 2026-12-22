@@ -1,9 +1,10 @@
 
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useCallback, useEffect, useState } from 'react';
 import {
+  Image,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -11,6 +12,8 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { supabase } from '../../../lib/supabase';
+import { useAuth } from '../../context/AuthContext';
 import { useWorkouts } from '../../context/WorkoutContext';
 
 const RED = '#EF4444';
@@ -22,14 +25,63 @@ const getDateKey = (date: Date) =>
 export default function HomeScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { user } = useAuth();
 
   const [streak, setStreak] = useState(0);
   const [showStreakInfo, setShowStreakInfo] = useState(false);
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
 
-  const {
-    completedDates,
-    activeWorkout,
-  } = useWorkouts();
+  const { completedDates, activeWorkout } = useWorkouts();
+
+  // Refresh profile picture whenever Home becomes active.
+  useFocusEffect(
+    useCallback(() => {
+      let isActive = true;
+
+      async function loadProfilePicture() {
+        if (!user) {
+          setAvatarUrl(null);
+          return;
+        }
+
+        try {
+          const { data, error } = await supabase
+            .from('profiles')
+            .select('avatar_path')
+            .eq('id', user.id)
+            .single();
+
+          if (error) throw error;
+
+          if (!isActive) return;
+
+          if (!data.avatar_path) {
+            setAvatarUrl(null);
+            return;
+          }
+
+          const { data: imageData, error: imageError } =
+            await supabase.storage
+              .from('profile-photos')
+              .createSignedUrl(data.avatar_path, 3600);
+
+          if (imageError) throw imageError;
+
+          if (isActive) {
+            setAvatarUrl(imageData.signedUrl);
+          }
+        } catch (error) {
+          console.error('Home profile picture loading failed:', error);
+        }
+      }
+
+      void loadProfilePicture();
+
+      return () => {
+        isActive = false;
+      };
+    }, [user?.id])
+  );
 
   // Automatically hide the streak explanation after 3 seconds.
   useEffect(() => {
@@ -101,7 +153,7 @@ export default function HomeScreen() {
   const year = today.getFullYear();
   const month = today.getMonth();
   const daysInMonth = new Date(year, month + 1, 0).getDate();
-  const firstDay = new Date(year, month, 1).getDay();
+  const firstDay = new Date(year, month, 1);
 
   const dateKey = (day: number) =>
     `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
@@ -126,13 +178,22 @@ export default function HomeScreen() {
             styles.profileButton,
             pressed && styles.pressed,
           ]}
-          onPress={() => router.push('/explore')}
+          onPress={() => router.push('/profile')}
         >
-          <Ionicons
-            name="person-circle-outline"
-            size={32}
-            color="#F2F4F4"
-          />
+          {avatarUrl ? (
+            <Image
+              key={avatarUrl}
+              source={{ uri: avatarUrl, cache: 'reload' }}
+              style={styles.profileImage}
+              resizeMode="cover"
+            />
+          ) : (
+            <Ionicons
+              name="person-circle-outline"
+              size={38}
+              color="#F2F4F4"
+            />
+          )}
         </Pressable>
 
         <View style={styles.streakGroup}>
@@ -226,7 +287,7 @@ export default function HomeScreen() {
               </View>
             ))}
 
-            {Array.from({ length: firstDay }).map((_, index) => (
+            {Array.from({ length: firstDay.getDay() }).map((_, index) => (
               <View key={`empty-${index}`} style={styles.calendarCell} />
             ))}
 
@@ -308,8 +369,17 @@ const styles = StyleSheet.create({
     elevation: 20,
   },
   profileButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    overflow: 'hidden',
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  profileImage: {
+    width: '100%',
+    height: '100%',
+    borderRadius: 20,
   },
   streakGroup: {
     flexDirection: 'row',
