@@ -16,6 +16,7 @@
 - Workout statistics
 - Local data storage
 - Dark-themed interface
+- Online co-op experience
 
 ## Built With
 
@@ -24,6 +25,7 @@
 - TypeScript
 - Expo Router
 - AsyncStorage
+- Supabase
 
 ## Installation
 
