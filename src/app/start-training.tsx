@@ -28,7 +28,8 @@ type MuscleGroup =
   | 'Biceps'
   | 'Triceps'
   | 'Legs'
-  | 'Core';
+  | 'Core'
+  | 'Custom';
 
 type LibraryExercise = {
   name: string;
@@ -44,6 +45,7 @@ const MUSCLE_GROUPS = [
   'Triceps',
   'Legs',
   'Core',
+  'Custom',
 ] as const;
 
 const EXERCISE_DATABASE: LibraryExercise[] = [
@@ -113,39 +115,55 @@ const EXERCISE_DATABASE: LibraryExercise[] = [
   { name: 'Ab Wheel Rollout', muscleGroup: 'Core' },
 ];
 
+function normalizeExerciseName(name: string) {
+  return name.trim().toLowerCase();
+}
+
+function findPreviousExercise(
+  exerciseName: string,
+  workoutHistory: WorkoutRecord[]
+): SessionExercise | undefined {
+  for (const workout of workoutHistory) {
+    const match = workout.exercises.find(
+      exercise =>
+        normalizeExerciseName(exercise.name) ===
+        normalizeExerciseName(exerciseName)
+    );
+
+    if (match) return match;
+  }
+
+  return undefined;
+}
+
 function createSession(
   routine: Routine,
   workoutHistory: WorkoutRecord[]
 ): SessionExercise[] {
-  const previousWorkout = workoutHistory.find(
-    workout => workout.routineName === routine.name
-  );
-
-  if (previousWorkout) {
-    return previousWorkout.exercises.map(exercise => ({
-      id: exercise.id,
-      name: exercise.name,
-      sets: exercise.sets.map(set => ({
-        id: `${Date.now()}-${Math.random()}`,
-        weight: set.weight,
-        reps: set.reps,
-        completed: false,
-      })),
-    }));
-  }
-
   return routine.exercises.map(exercise => {
-    const reps = parseInt(exercise.targetReps, 10) || 10;
+    const previousExercise = findPreviousExercise(
+      exercise.name,
+      workoutHistory
+    );
+
+    const previousSets = previousExercise?.sets ?? [];
+    const defaultReps = parseInt(exercise.targetReps, 10) || 10;
 
     return {
       id: exercise.id,
       name: exercise.name,
-      sets: Array.from({ length: exercise.targetSets }, () => ({
-        id: `${Date.now()}-${Math.random()}`,
-        weight: 0,
-        reps,
-        completed: false,
-      })),
+      sets: Array.from({ length: exercise.targetSets }, (_, index) => {
+        const previousSet =
+          previousSets[index] ??
+          previousSets[previousSets.length - 1];
+
+        return {
+          id: `${Date.now()}-${Math.random()}`,
+          weight: previousSet?.weight ?? 0,
+          reps: previousSet?.reps ?? defaultReps,
+          completed: false,
+        };
+      }),
     };
   });
 }
@@ -192,12 +210,15 @@ export default function StartTrainingScreen() {
     routines,
     workoutHistory,
     saveWorkout,
+    addRoutine,
     activeWorkout,
     updateActiveWorkout,
     clearActiveWorkout,
     restTimer,
     updateRestTimer,
     weightUnit,
+    customExercises,
+    addCustomExerciseToDatabase,
   } = useWorkouts();
 
   const [selected, setSelected] = useState<Routine | null>(null);
@@ -232,12 +253,13 @@ export default function StartTrainingScreen() {
   const backButtonScale = useRef(new Animated.Value(1)).current;
   const backButtonOpacity = useRef(new Animated.Value(1)).current;
 
-  // Sound played when a set is marked as completed.
   const setCompletePlayer = useAudioPlayer(
     require('../../assets/sounds/set-complete.wav')
   );
+  const workoutCompletePlayer = useAudioPlayer(
+  require('../../assets/sounds/congrats-finish-cut.wav')
+);
 
-  // Each set gets its own checkmark animation.
   const setCheckAnimations = useRef<Record<string, Animated.Value>>({});
 
   const getSetCheckAnimation = (setId: string) => {
@@ -286,7 +308,24 @@ export default function StartTrainingScreen() {
     ]).start();
   };
 
-  const filteredExercises = EXERCISE_DATABASE.filter(exercise => {
+  const allExercises: LibraryExercise[] = [
+    ...EXERCISE_DATABASE,
+    ...customExercises
+      .filter(
+        name =>
+          !EXERCISE_DATABASE.some(
+            exercise =>
+              normalizeExerciseName(exercise.name) ===
+              normalizeExerciseName(name)
+          )
+      )
+      .map(name => ({
+        name,
+        muscleGroup: 'Custom' as const,
+      })),
+  ];
+
+  const filteredExercises = allExercises.filter(exercise => {
     const matchesGroup =
       selectedGroup === 'All' ||
       exercise.muscleGroup === selectedGroup;
@@ -410,11 +449,6 @@ export default function StartTrainingScreen() {
 
   const startWorkout = (routine: Routine) => {
     const session = createSession(routine, workoutHistory);
-
-    const previousWorkout = workoutHistory.find(
-      workout => workout.routineName === routine.name
-    );
-
     const startedAt = Date.now();
 
     setSelected(routine);
@@ -423,11 +457,11 @@ export default function StartTrainingScreen() {
     setExerciseWeightUnits({});
 
     setPreviousSetIds(
-      previousWorkout
-        ? session.flatMap(exercise =>
-            exercise.sets.map(set => set.id)
-          )
-        : []
+      session.flatMap(exercise =>
+        findPreviousExercise(exercise.name, workoutHistory)
+          ? exercise.sets.map(set => set.id)
+          : []
+      )
     );
 
     setEditedWeightIds([]);
@@ -563,7 +597,6 @@ export default function StartTrainingScreen() {
     );
   };
 
-  // Animate every checkmark press and play sound only when completing a set.
   const toggleSetCompleted = (
     exerciseId: string,
     setId: string,
@@ -690,6 +723,30 @@ export default function StartTrainingScreen() {
 
     setNewExercise('');
     setAddExerciseVisible(false);
+
+    const alreadyInDatabase =
+      EXERCISE_DATABASE.some(
+        exercise =>
+          normalizeExerciseName(exercise.name) ===
+          normalizeExerciseName(name)
+      ) ||
+      customExercises.some(
+        exercise =>
+          normalizeExerciseName(exercise) ===
+          normalizeExerciseName(name)
+      );
+
+    if (!alreadyInDatabase) {
+      setNotification({
+        title: 'ADD TO DATABASE?',
+        message: `Do you want to add "${name}" to the database?`,
+        buttonText: 'ADD TO DATABASE',
+        secondaryButtonText: 'NO',
+        onConfirm: () => {
+          addCustomExerciseToDatabase(name);
+        },
+      });
+    }
   };
 
   const cancelWorkout = () => {
@@ -746,12 +803,63 @@ export default function StartTrainingScreen() {
     };
 
     saveWorkout(record);
+    workoutCompletePlayer.seekTo(0);
+    workoutCompletePlayer.play();
+
+    // Identify exercises added during this session.
+    const originalExerciseIds = new Set(
+      selected.exercises.map(exercise => exercise.id)
+    );
+
+    const addedExercises = sessionExercises.filter(
+      exercise => !originalExerciseIds.has(exercise.id)
+    );
+
+    // No new exercises: use the normal completion popup.
+    if (addedExercises.length === 0) {
+      setNotification({
+        title: 'WORKOUT COMPLETED',
+        message: 'Your completed sets have been successfully recorded.',
+        buttonText: 'DONE',
+        onConfirm: () => router.replace('/'),
+      });
+
+      return;
+    }
+
+    // Build the updated routine using the original exercises
+    // and every additional exercise from this session.
+    const updatedExercises = [
+      ...selected.exercises.map(exercise => ({
+        ...exercise,
+      })),
+      ...addedExercises.map(exercise => ({
+        id: exercise.id,
+        name: exercise.name,
+        targetSets: Math.max(1, exercise.sets.length),
+        targetReps: String(exercise.sets[0]?.reps || 10),
+      })),
+    ];
+
+    const exerciseNames = addedExercises
+      .map(exercise => `• ${exercise.name}`)
+      .join('\n');
+
+    const updatedRoutineName = `Updated ${selected.name}`;
 
     setNotification({
-      title: 'WORKOUT COMPLETED',
-      message: 'Your completed sets have been successfully recorded.',
-      buttonText: 'DONE',
-      onConfirm: () => router.replace('/'),
+      title: 'CREATE UPDATED ROUTINE?',
+      message:
+        `Would you like to create a new routine named "${updatedRoutineName}"?\n\n` +
+        `ADDITIONAL EXERCISES (${addedExercises.length}):\n\n` +
+        `${exerciseNames}\n\n` +
+        `Your original routine will remain unchanged.`,
+      buttonText: 'CREATE ROUTINE',
+      secondaryButtonText: 'NO',
+      onConfirm: () => {
+        addRoutine(updatedRoutineName, updatedExercises);
+        router.replace('/');
+      },
     });
   };
 
@@ -991,26 +1099,16 @@ export default function StartTrainingScreen() {
                               )
                       }
                       onFocus={() => {
-                        const isPrevious = previousSetIds.includes(set.id);
-
-                        if (isPrevious && !editedWeightIds.includes(set.id)) {
-                          updateSet(exercise.id, set.id, { weight: 0 });
-                          setWeightDrafts(current => ({
-                            ...current,
-                            [set.id]: '',
-                          }));
-                        } else {
-                          setWeightDrafts(current => ({
-                            ...current,
-                            [set.id]:
-                              set.weight === 0
-                                ? ''
-                                : formatWeight(
-                                    set.weight,
-                                    getExerciseUnit(exercise.id)
-                                  ),
-                          }));
-                        }
+                        setWeightDrafts(current => ({
+                          ...current,
+                          [set.id]:
+                            set.weight === 0
+                              ? ''
+                              : formatWeight(
+                                  set.weight,
+                                  getExerciseUnit(exercise.id)
+                                ),
+                        }));
                       }}
                       onChangeText={value => {
                         setWeightDrafts(current => ({
@@ -1054,9 +1152,6 @@ export default function StartTrainingScreen() {
                       placeholder=""
                       placeholderTextColor="#929B9C"
                       value={set.reps === 0 ? '' : String(set.reps)}
-                      onFocus={() =>
-                        updateSet(exercise.id, set.id, { reps: 0 })
-                      }
                       onChangeText={value =>
                         updateSet(exercise.id, set.id, {
                           reps:
@@ -1153,7 +1248,7 @@ export default function StartTrainingScreen() {
                         BROWSE EXERCISES
                       </Text>
                       <Text style={styles.libraryToggleSubtitle}>
-                        Choose from {EXERCISE_DATABASE.length} exercises
+                        Choose from {allExercises.length} exercises
                       </Text>
                     </View>
 
@@ -1306,7 +1401,16 @@ export default function StartTrainingScreen() {
         message={notification?.message ?? ''}
         buttonText={notification?.buttonText ?? 'OK'}
         secondaryButtonText={notification?.secondaryButtonText}
-        onClose={() => setNotification(null)}
+        onClose={() => {
+          const shouldReturnHome =
+            notification?.title === 'CREATE UPDATED ROUTINE?';
+
+          setNotification(null);
+
+          if (shouldReturnHome) {
+            router.replace('/');
+          }
+        }}
         onConfirm={notification?.onConfirm}
       />
     </>
@@ -1570,7 +1674,6 @@ const styles = StyleSheet.create({
   removeColumn: {
     width: '12%',
   },
-
   weightHeader: {
     alignItems: 'center',
     justifyContent: 'center',
@@ -1601,7 +1704,6 @@ const styles = StyleSheet.create({
   unitOptionTextActive: {
     color: '#FFFFFF',
   },
-
   setRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1633,8 +1735,6 @@ const styles = StyleSheet.create({
   previousValue: {
     color: '#929B9C',
   },
-
-  // Animation wrapper preserves the original checkmark column width.
   checkButtonAnimationContainer: {
     width: '12%',
     height: 38,

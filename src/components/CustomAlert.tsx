@@ -1,10 +1,13 @@
 
+import { useEffect, useRef } from 'react';
 import {
-    Modal,
-    Pressable,
-    StyleSheet,
-    Text,
-    View,
+  Animated,
+  Easing,
+  Modal,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
 } from 'react-native';
 
 type CustomAlertProps = {
@@ -17,6 +20,27 @@ type CustomAlertProps = {
   onClose: () => void;
 };
 
+const CONFETTI = [
+  { left: 8, color: '#EF4444', size: 8, rotation: 160 },
+  { left: 17, color: '#F2F4F4', size: 6, rotation: 240 },
+  { left: 27, color: '#EF4444', size: 7, rotation: 120 },
+  { left: 37, color: '#929B9C', size: 8, rotation: 200 },
+  { left: 47, color: '#EF4444', size: 6, rotation: 280 },
+  { left: 57, color: '#F2F4F4', size: 8, rotation: 140 },
+  { left: 67, color: '#EF4444', size: 7, rotation: 220 },
+  { left: 77, color: '#929B9C', size: 6, rotation: 180 },
+  { left: 87, color: '#EF4444', size: 8, rotation: 260 },
+  { left: 95, color: '#F2F4F4', size: 7, rotation: 130 },
+  { left: 13, color: '#929B9C', size: 6, rotation: 210 },
+  { left: 32, color: '#F2F4F4', size: 8, rotation: 170 },
+  { left: 52, color: '#EF4444', size: 7, rotation: 250 },
+  { left: 72, color: '#F2F4F4', size: 6, rotation: 190 },
+  { left: 91, color: '#EF4444', size: 8, rotation: 230 },
+  { left: 23, color: '#EF4444', size: 7, rotation: 150 },
+  { left: 62, color: '#929B9C', size: 8, rotation: 270 },
+  { left: 82, color: '#F2F4F4', size: 6, rotation: 200 },
+];
+
 export default function CustomAlert({
   visible,
   title,
@@ -26,6 +50,32 @@ export default function CustomAlert({
   onConfirm,
   onClose,
 }: CustomAlertProps) {
+  const animations = useRef(
+    CONFETTI.map(() => new Animated.Value(0))
+  ).current;
+
+  const isWorkoutCompleted = title === 'WORKOUT COMPLETED';
+
+  useEffect(() => {
+    if (!visible || !isWorkoutCompleted) return;
+
+    animations.forEach((animation, index) => {
+      animation.setValue(0);
+
+      Animated.timing(animation, {
+        toValue: 1,
+        duration: 2200,
+        delay: index * 35,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: true,
+      }).start();
+    });
+
+    return () => {
+      animations.forEach(animation => animation.stopAnimation());
+    };
+  }, [visible, isWorkoutCompleted, animations]);
+
   const handleConfirm = () => {
     onClose();
     onConfirm?.();
@@ -40,6 +90,53 @@ export default function CustomAlert({
       onRequestClose={onClose}
     >
       <View style={styles.overlay}>
+        {/* Confetti animation */}
+        {isWorkoutCompleted && (
+          <View
+            pointerEvents="none"
+            style={styles.confettiContainer}
+          >
+            {CONFETTI.map((particle, index) => {
+              const progress = animations[index];
+
+              const translateY = progress.interpolate({
+                inputRange: [0, 1],
+                outputRange: [-40, 650],
+              });
+
+              const rotate = progress.interpolate({
+                inputRange: [0, 1],
+                outputRange: ['0deg', `${particle.rotation}deg`],
+              });
+
+              const opacity = progress.interpolate({
+                inputRange: [0, 0.1, 0.8, 1],
+                outputRange: [0, 1, 1, 0],
+              });
+
+              return (
+                <Animated.View
+                  key={index}
+                  style={[
+                    styles.confettiPiece,
+                    {
+                      left: `${particle.left}%`,
+                      width: particle.size,
+                      height: particle.size * 1.5,
+                      backgroundColor: particle.color,
+                      opacity,
+                      transform: [
+                        { translateY },
+                        { rotate },
+                      ],
+                    },
+                  ]}
+                />
+              );
+            })}
+          </View>
+        )}
+
         <View style={styles.card}>
           <View style={styles.header}>
             <Text style={styles.title}>{title}</Text>
@@ -88,6 +185,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 28,
   },
+  confettiContainer: {
+    ...StyleSheet.absoluteFill,
+    overflow: 'hidden',
+    zIndex: 5,
+  },
+  confettiPiece: {
+    position: 'absolute',
+    top: 0,
+    borderRadius: 2,
+  },
   card: {
     width: '100%',
     backgroundColor: '#293233',
@@ -95,6 +202,7 @@ const styles = StyleSheet.create({
     borderColor: '#465051',
     borderRadius: 12,
     padding: 18,
+    zIndex: 2,
   },
   header: {
     flexDirection: 'row',

@@ -1,4 +1,5 @@
 
+import { Ionicons } from '@expo/vector-icons';
 import { decode } from 'base64-arraybuffer';
 import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -533,44 +534,52 @@ export default function HuddleDetailsScreen() {
         </Pressable>
 
         <View style={styles.header}>
-          <View style={styles.huddleIcon}>
-            {huddlePhotoUrl ? (
-              <Image
-                source={{ uri: huddlePhotoUrl }}
-                style={styles.huddlePhoto}
-                resizeMode="cover"
-              />
-            ) : (
-              <Text style={styles.huddleIconText}>
-                {huddle.name.charAt(0).toUpperCase()}
-              </Text>
+          <View style={styles.huddleIconWrapper}>
+            <View style={styles.huddleIcon}>
+              {huddlePhotoUrl ? (
+                <Image
+                  source={{ uri: huddlePhotoUrl }}
+                  style={styles.huddlePhoto}
+                  resizeMode="cover"
+                />
+              ) : (
+                <Text style={styles.huddleIconText}>
+                  {huddle.name.charAt(0).toUpperCase()}
+                </Text>
+              )}
+            </View>
+
+            {isOwner && (
+              <Pressable
+                style={({ pressed }) => [
+                  styles.cameraButton,
+                  pressed && styles.pressed,
+                  uploadingPhoto && styles.disabledButton,
+                ]}
+                onPress={uploadHuddlePhoto}
+                disabled={uploadingPhoto}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  huddlePhotoUrl
+                    ? 'Change Huddle picture'
+                    : 'Add Huddle picture'
+                }
+              >
+                {uploadingPhoto ? (
+                  <ActivityIndicator color="#F2F4F4" size="small" />
+                ) : (
+                  <Ionicons
+                    name="camera-outline"
+                    size={17}
+                    color="#F2F4F4"
+                  />
+                )}
+              </Pressable>
             )}
           </View>
 
           <Text style={styles.title}>{huddle.name}</Text>
           <Text style={styles.subtitle}>PRIVATE HUDDLE</Text>
-
-          {isOwner && (
-            <Pressable
-              style={({ pressed }) => [
-                styles.uploadPhotoButton,
-                pressed && styles.pressed,
-                uploadingPhoto && styles.disabledButton,
-              ]}
-              onPress={uploadHuddlePhoto}
-              disabled={uploadingPhoto}
-            >
-              {uploadingPhoto ? (
-                <ActivityIndicator color={RED} size="small" />
-              ) : (
-                <Text style={styles.uploadPhotoText}>
-                  {huddlePhotoUrl
-                    ? 'CHANGE HUDDLE PICTURE'
-                    : 'ADD HUDDLE PICTURE'}
-                </Text>
-              )}
-            </Pressable>
-          )}
         </View>
 
         <View style={styles.section}>
@@ -796,6 +805,13 @@ const styles = StyleSheet.create({
     marginTop: 25,
     marginBottom: 28,
   },
+  huddleIconWrapper: {
+    width: 100,
+    height: 100,
+    marginBottom: 15,
+    position: 'relative',
+    overflow: 'visible',
+  },
   huddleIcon: {
     width: 100,
     height: 100,
@@ -803,7 +819,6 @@ const styles = StyleSheet.create({
     backgroundColor: '#354041',
     justifyContent: 'center',
     alignItems: 'center',
-    marginBottom: 15,
     overflow: 'hidden',
   },
   huddleIconText: {
@@ -816,23 +831,18 @@ const styles = StyleSheet.create({
     width: '100%',
     height: '100%',
   },
-  uploadPhotoButton: {
-    marginTop: 14,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 7,
-    borderWidth: 1,
-    borderColor: RED,
-    minWidth: 165,
+  cameraButton: {
+    position: 'absolute',
+    right: 0,
+    bottom: 0,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: RED,
+    borderWidth: 3,
+    borderColor: '#202829',
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  uploadPhotoText: {
-    color: RED,
-    fontSize: 9,
-    fontWeight: '800',
-    letterSpacing: 0.8,
-    fontFamily: 'Roboto',
   },
   title: {
     color: '#F2F4F4',

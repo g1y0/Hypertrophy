@@ -20,7 +20,8 @@ type MuscleGroup =
   | 'Biceps'
   | 'Triceps'
   | 'Legs'
-  | 'Core';
+  | 'Core'
+  | 'Custom';
 
 type LibraryExercise = {
   name: string;
@@ -36,6 +37,7 @@ const MUSCLE_GROUPS = [
   'Triceps',
   'Legs',
   'Core',
+  'Custom',
 ] as const;
 
 const EXERCISE_DATABASE: LibraryExercise[] = [
@@ -112,11 +114,21 @@ const EXERCISE_DATABASE: LibraryExercise[] = [
   { name: 'Ab Wheel Rollout', muscleGroup: 'Core' },
 ];
 
+function normalizeExerciseName(name: string) {
+  return name.trim().toLowerCase();
+}
+
 export default function RoutineDetailsScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { routineId } = useLocalSearchParams<{ routineId: string }>();
-  const { routines, updateRoutine } = useWorkouts();
+
+  const {
+    routines,
+    updateRoutine,
+    customExercises,
+    addCustomExerciseToDatabase,
+  } = useWorkouts();
 
   const routine = routines.find(item => item.id === routineId);
 
@@ -137,6 +149,7 @@ export default function RoutineDetailsScreen() {
     title: string;
     message: string;
     buttonText: string;
+    secondaryButtonText?: string;
     onConfirm?: () => void;
   } | null>(null);
 
@@ -158,7 +171,24 @@ export default function RoutineDetailsScreen() {
     );
   }
 
-  const filteredExercises = EXERCISE_DATABASE.filter(exercise => {
+  const allExercises: LibraryExercise[] = [
+    ...EXERCISE_DATABASE,
+    ...customExercises
+      .filter(
+        name =>
+          !EXERCISE_DATABASE.some(
+            exercise =>
+              normalizeExerciseName(exercise.name) ===
+              normalizeExerciseName(name)
+          )
+      )
+      .map(name => ({
+        name,
+        muscleGroup: 'Custom' as const,
+      })),
+  ];
+
+  const filteredExercises = allExercises.filter(exercise => {
     const matchesGroup =
       selectedGroup === 'All' ||
       exercise.muscleGroup === selectedGroup;
@@ -227,6 +257,30 @@ export default function RoutineDetailsScreen() {
     setReps('10');
     setSearchQuery('');
     setSelectedGroup('All');
+
+    const alreadyInDatabase =
+      EXERCISE_DATABASE.some(
+        exercise =>
+          normalizeExerciseName(exercise.name) ===
+          normalizeExerciseName(name)
+      ) ||
+      customExercises.some(
+        exercise =>
+          normalizeExerciseName(exercise) ===
+          normalizeExerciseName(name)
+      );
+
+    if (!alreadyInDatabase) {
+      setNotification({
+        title: 'ADD TO DATABASE?',
+        message: `Do you want to add "${name}" to your exercise database?`,
+        buttonText: 'ADD TO DATABASE',
+        secondaryButtonText: 'NO',
+        onConfirm: () => {
+          addCustomExerciseToDatabase(name);
+        },
+      });
+    }
   };
 
   const handleSave = () => {
@@ -388,7 +442,7 @@ export default function RoutineDetailsScreen() {
                 BROWSE EXERCISE LIBRARY
               </Text>
               <Text style={styles.libraryButtonSubtitle}>
-                Choose from {EXERCISE_DATABASE.length} exercises
+                Choose from {allExercises.length} exercises
               </Text>
             </View>
 
@@ -537,6 +591,7 @@ export default function RoutineDetailsScreen() {
         title={notification?.title ?? ''}
         message={notification?.message ?? ''}
         buttonText={notification?.buttonText ?? 'OK'}
+        secondaryButtonText={notification?.secondaryButtonText}
         onClose={() => setNotification(null)}
         onConfirm={notification?.onConfirm}
       />

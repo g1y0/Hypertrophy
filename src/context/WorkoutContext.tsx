@@ -11,6 +11,8 @@ import React, {
 import { supabase } from '../../lib/supabase';
 
 export type WeightUnit = 'kg' | 'lbs';
+export type DayStatus = 'rest' | 'skip';
+export type DayStatuses = Record<string, DayStatus>;
 
 export type Exercise = {
   id: string;
@@ -68,6 +70,8 @@ type WorkoutContextType = {
   activeWorkout: ActiveWorkout | null;
   restTimer: RestTimer;
   weightUnit: WeightUnit;
+  customExercises: string[];
+  dayStatuses: DayStatuses;
   updateWeightUnit: (unit: WeightUnit) => void;
   addRoutine: (name: string, exercises?: Exercise[]) => void;
   addExercise: (
@@ -82,6 +86,7 @@ type WorkoutContextType = {
     exercises: Exercise[]
   ) => void;
   deleteRoutine: (routineId: string) => void;
+  addCustomExerciseToDatabase: (name: string) => void;
   completeWorkout: () => void;
   saveWorkout: (record: WorkoutRecord) => void;
   deleteWorkout: (workoutId: string) => void;
@@ -90,6 +95,8 @@ type WorkoutContextType = {
   clearActiveWorkout: () => void;
   updateRestTimer: (timer: RestTimer) => void;
   clearRestTimer: () => void;
+  setDayStatus: (date: string, status: DayStatus) => void;
+  clearDayStatus: (date: string) => void;
   resetWorkoutData: () => Promise<void>;
 };
 
@@ -123,11 +130,12 @@ export function WorkoutProvider({
   const [restTimer, setRestTimer] =
     useState<RestTimer>(DEFAULT_REST_TIMER);
   const [weightUnit, setWeightUnit] = useState<WeightUnit>('kg');
+  const [customExercises, setCustomExercises] = useState<string[]>([]);
+  const [dayStatuses, setDayStatuses] = useState<DayStatuses>({});
   const [isLoaded, setIsLoaded] = useState(false);
 
   const isResettingRef = useRef(false);
 
-  // Load locally saved workout data
   useEffect(() => {
     let mounted = true;
 
@@ -167,6 +175,18 @@ export function WorkoutProvider({
           ) {
             setWeightUnit(parsedData.weightUnit);
           }
+
+          if (Array.isArray(parsedData.customExercises)) {
+            setCustomExercises(parsedData.customExercises);
+          }
+
+          if (
+            parsedData.dayStatuses &&
+            typeof parsedData.dayStatuses === 'object' &&
+            !Array.isArray(parsedData.dayStatuses)
+          ) {
+            setDayStatuses(parsedData.dayStatuses);
+          }
         }
       } catch (error) {
         console.error('Failed to load workout data:', error);
@@ -184,7 +204,6 @@ export function WorkoutProvider({
     };
   }, []);
 
-  // Save workout data locally
   useEffect(() => {
     if (!isLoaded || isResettingRef.current) return;
 
@@ -197,6 +216,8 @@ export function WorkoutProvider({
           activeWorkout,
           restTimer,
           weightUnit,
+          customExercises,
+          dayStatuses,
         });
 
         await AsyncStorage.setItem(STORAGE_KEY, data);
@@ -213,6 +234,8 @@ export function WorkoutProvider({
     activeWorkout,
     restTimer,
     weightUnit,
+    customExercises,
+    dayStatuses,
     isLoaded,
   ]);
 
@@ -283,23 +306,69 @@ export function WorkoutProvider({
     );
   };
 
-  const completeWorkout = () => {
+  const addCustomExerciseToDatabase = useCallback((name: string) => {
+    const cleanedName = name.trim();
+
+    if (!cleanedName) return;
+
+    setCustomExercises(current => {
+      const alreadyExists = current.some(
+        exercise =>
+          exercise.trim().toLowerCase() === cleanedName.toLowerCase()
+      );
+
+      return alreadyExists ? current : [...current, cleanedName];
+    });
+  }, []);
+
+  const dateKeyForToday = () => {
     const today = new Date();
 
-    const dateKey = [
+    return [
       today.getFullYear(),
       String(today.getMonth() + 1).padStart(2, '0'),
       String(today.getDate()).padStart(2, '0'),
     ].join('-');
-
-    setCompletedDates(current =>
-      current.includes(dateKey)
-        ? current
-        : [...current, dateKey]
-    );
   };
 
-  // Share completed workouts and notify Huddle members
+  const completeWorkout = () => {
+    const key = dateKeyForToday();
+
+    setCompletedDates(current =>
+      current.includes(key) ? current : [...current, key]
+    );
+
+    // A completed workout takes priority over a manual day status.
+    setDayStatuses(current => {
+      if (!(key in current)) return current;
+
+      const updated = { ...current };
+      delete updated[key];
+      return updated;
+    });
+  };
+
+  const setDayStatus = useCallback(
+    (date: string, status: DayStatus) => {
+      setDayStatuses(current => ({
+        ...current,
+        [date]: status,
+      }));
+    },
+    []
+  );
+
+  const clearDayStatus = useCallback((date: string) => {
+    setDayStatuses(current => {
+      if (!(date in current)) return current;
+
+      const updated = { ...current };
+      delete updated[date];
+      return updated;
+    });
+  }, []);
+
+  // Share completed workouts and notify Huddle members.
   const shareCompletedWorkout = async (record: WorkoutRecord) => {
     try {
       const {
@@ -335,7 +404,6 @@ export function WorkoutProvider({
 
       if (shareError) throw shareError;
 
-      // Send push notifications through the Supabase Edge Function
       const { data, error: notificationError } =
         await supabase.functions.invoke(
           'notify-workout-completed',
@@ -426,7 +494,6 @@ export function WorkoutProvider({
     });
   }, []);
 
-  // Clear all local workout data when deleting an account
   const resetWorkoutData = useCallback(async () => {
     const emptyData = {
       routines: [],
@@ -435,6 +502,8 @@ export function WorkoutProvider({
       activeWorkout: null,
       restTimer: DEFAULT_REST_TIMER,
       weightUnit: 'kg' as WeightUnit,
+      customExercises: [],
+      dayStatuses: {},
     };
 
     isResettingRef.current = true;
@@ -451,6 +520,8 @@ export function WorkoutProvider({
       setActiveWorkout(null);
       setRestTimer({ ...DEFAULT_REST_TIMER });
       setWeightUnit('kg');
+      setCustomExercises([]);
+      setDayStatuses({});
     } finally {
       isResettingRef.current = false;
     }
@@ -465,11 +536,14 @@ export function WorkoutProvider({
         activeWorkout,
         restTimer,
         weightUnit,
+        customExercises,
+        dayStatuses,
         updateWeightUnit,
         addRoutine,
         addExercise,
         updateRoutine,
         deleteRoutine,
+        addCustomExerciseToDatabase,
         completeWorkout,
         saveWorkout,
         deleteWorkout,
@@ -478,6 +552,8 @@ export function WorkoutProvider({
         clearActiveWorkout,
         updateRestTimer,
         clearRestTimer,
+        setDayStatus,
+        clearDayStatus,
         resetWorkoutData,
       }}
     >

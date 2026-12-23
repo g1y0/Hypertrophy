@@ -5,6 +5,7 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import {
   Image,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -17,10 +18,37 @@ import { useAuth } from '../../context/AuthContext';
 import { useWorkouts } from '../../context/WorkoutContext';
 
 const RED = '#EF4444';
+const GOLD = '#76501E';
 const STREAK_STORAGE_KEY = '@hypertrophy/app_streak';
 
 const getDateKey = (date: Date) =>
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+
+const getRecordDateKey = (date: string | Date) => {
+  if (typeof date === 'string' && /^\d{4}-\d{2}-\d{2}/.test(date)) {
+    return date.slice(0, 10);
+  }
+
+  const parsed = new Date(date);
+
+  if (Number.isNaN(parsed.getTime())) return '';
+
+  return getDateKey(parsed);
+};
+
+const formatDuration = (duration: number) => {
+  const totalSeconds = Math.max(0, Math.floor(Number(duration) || 0));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+
+  if (minutes >= 60) {
+    const hours = Math.floor(minutes / 60);
+    const remainingMinutes = minutes % 60;
+    return `${hours}h ${remainingMinutes}m`;
+  }
+
+  return `${minutes}m ${seconds}s`;
+};
 
 export default function HomeScreen() {
   const router = useRouter();
@@ -31,9 +59,115 @@ export default function HomeScreen() {
   const [showStreakInfo, setShowStreakInfo] = useState(false);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
 
-  const { completedDates, activeWorkout } = useWorkouts();
+  const [visibleMonth, setVisibleMonth] = useState(() => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), 1);
+  });
 
-  // Refresh profile picture whenever Home becomes active.
+  const [selectedDate, setSelectedDate] = useState<string | null>(null);
+
+  const {
+    completedDates,
+    activeWorkout,
+    workoutHistory,
+    dayStatuses,
+    setDayStatus,
+    clearDayStatus,
+    weightUnit,
+  } = useWorkouts();
+
+  const today = new Date();
+  const todayKey = getDateKey(today);
+  const todayStatus = dayStatuses?.[todayKey] ?? null;
+
+  const currentYear = visibleMonth.getFullYear();
+  const currentMonth = visibleMonth.getMonth();
+
+  const daysInMonth = new Date(
+    currentYear,
+    currentMonth + 1,
+    0
+  ).getDate();
+
+  const firstDay = new Date(
+    currentYear,
+    currentMonth,
+    1
+  ).getDay();
+
+  const monthName = visibleMonth.toLocaleString('default', {
+    month: 'long',
+    year: 'numeric',
+  });
+
+  const selectedWorkout = selectedDate
+    ? workoutHistory.find(
+        record => getRecordDateKey(record.date) === selectedDate
+      )
+    : null;
+
+  const selectedStatus = selectedDate
+    ? dayStatuses?.[selectedDate] ?? null
+    : null;
+
+  const selectedDateLabel = selectedDate
+    ? new Date(`${selectedDate}T12:00:00`).toLocaleDateString(
+        'default',
+        {
+          weekday: 'long',
+          month: 'long',
+          day: 'numeric',
+          year: 'numeric',
+        }
+      )
+    : '';
+
+  const changeMonth = (amount: number) => {
+    setVisibleMonth(previous =>
+      new Date(
+        previous.getFullYear(),
+        previous.getMonth() + amount,
+        1
+      )
+    );
+  };
+
+  const goToCurrentMonth = () => {
+    const now = new Date();
+    setVisibleMonth(new Date(now.getFullYear(), now.getMonth(), 1));
+  };
+
+  const displayWeight = (weight: number) => {
+    const unit = weightUnit ?? 'kg';
+    const value =
+      unit === 'lbs' ? weight * 2.2046226218 : weight;
+
+    return `${Number(value.toFixed(1))} ${unit}`;
+  };
+
+  const handleTodayStatus = (
+    status: 'workout' | 'rest' | 'skip'
+  ) => {
+    if (todayStatus === status) {
+      clearDayStatus(todayKey);
+    } else {
+      setDayStatus(todayKey, status);
+    }
+  };
+
+  // MARK A PAST DATE
+  const handleSelectedDateStatus = (
+    status: 'workout' | 'rest' | 'skip'
+  ) => {
+    if (!selectedDate || selectedDate >= todayKey) return;
+
+    if (selectedStatus === status) {
+      clearDayStatus(selectedDate);
+    } else {
+      setDayStatus(selectedDate, status);
+    }
+  };
+
   useFocusEffect(
     useCallback(() => {
       let isActive = true;
@@ -83,7 +217,6 @@ export default function HomeScreen() {
     }, [user?.id])
   );
 
-  // Automatically hide the streak explanation after 3 seconds.
   useEffect(() => {
     if (!showStreakInfo) return;
 
@@ -94,16 +227,15 @@ export default function HomeScreen() {
     return () => clearTimeout(timeout);
   }, [showStreakInfo]);
 
-  // Update daily app-opening streak.
   useEffect(() => {
     let isMounted = true;
 
     const updateStreak = async () => {
       try {
-        const today = new Date();
-        const todayKey = getDateKey(today);
+        const now = new Date();
+        const currentDateKey = getDateKey(now);
 
-        const yesterday = new Date(today);
+        const yesterday = new Date(now);
         yesterday.setDate(yesterday.getDate() - 1);
         const yesterdayKey = getDateKey(yesterday);
 
@@ -117,18 +249,18 @@ export default function HomeScreen() {
           const previousStreak = Number(parsed.streak) || 0;
           lastOpenedDate = parsed.lastOpenedDate;
 
-          if (lastOpenedDate === todayKey) {
+          if (lastOpenedDate === currentDateKey) {
             newStreak = previousStreak;
           } else if (lastOpenedDate === yesterdayKey) {
             newStreak = previousStreak + 1;
           }
         }
 
-        if (lastOpenedDate !== todayKey) {
+        if (lastOpenedDate !== currentDateKey) {
           await AsyncStorage.setItem(
             STREAK_STORAGE_KEY,
             JSON.stringify({
-              lastOpenedDate: todayKey,
+              lastOpenedDate: currentDateKey,
               streak: newStreak,
             })
           );
@@ -142,213 +274,583 @@ export default function HomeScreen() {
       }
     };
 
-    updateStreak();
+    void updateStreak();
 
     return () => {
       isMounted = false;
     };
   }, []);
 
-  const today = new Date();
-  const year = today.getFullYear();
-  const month = today.getMonth();
-  const daysInMonth = new Date(year, month + 1, 0).getDate();
-  const firstDay = new Date(year, month, 1);
-
-  const dateKey = (day: number) =>
-    `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-
-  const monthName = today.toLocaleString('default', {
-    month: 'long',
-    year: 'numeric',
-  });
-
   return (
-    <ScrollView
-      style={styles.container}
-      contentContainerStyle={{
-        paddingTop: insets.top + (activeWorkout ? 67 : 0),
-        paddingBottom: 25,
-      }}
-      showsVerticalScrollIndicator={false}
-    >
-      <View style={styles.header}>
-        <Pressable
-          style={({ pressed }) => [
-            styles.profileButton,
-            pressed && styles.pressed,
-          ]}
-          onPress={() => router.push('/profile')}
-        >
-          {avatarUrl ? (
-            <Image
-              key={avatarUrl}
-              source={{ uri: avatarUrl, cache: 'reload' }}
-              style={styles.profileImage}
-              resizeMode="cover"
-            />
-          ) : (
-            <Ionicons
-              name="person-circle-outline"
-              size={38}
-              color="#F2F4F4"
-            />
-          )}
-        </Pressable>
-
-        <View style={styles.streakGroup}>
+    <>
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={{
+          paddingTop: insets.top + (activeWorkout ? 67 : 0),
+          paddingBottom: 25,
+        }}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* HEADER */}
+        <View style={styles.header}>
           <Pressable
             style={({ pressed }) => [
-              styles.streakContainer,
+              styles.profileButton,
               pressed && styles.pressed,
             ]}
-            onPress={() => setShowStreakInfo(!showStreakInfo)}
+            onPress={() => router.push('/profile')}
           >
-            <Ionicons name="flame" size={21} color={RED} />
-            <Text style={styles.streakNumber}>{streak}</Text>
+            {avatarUrl ? (
+              <Image
+                key={avatarUrl}
+                source={{ uri: avatarUrl, cache: 'reload' }}
+                style={styles.profileImage}
+                resizeMode="cover"
+              />
+            ) : (
+              <Ionicons
+                name="person-circle-outline"
+                size={38}
+                color="#F2F4F4"
+              />
+            )}
           </Pressable>
 
-          {showStreakInfo && (
-            <View style={styles.streakTooltip}>
-              <Text style={styles.streakTooltipTitle}>
-                DAILY STREAK
-              </Text>
-              <Text style={styles.streakTooltipText}>
-                Consecutive days you've opened Hypertrophy. Open the app
-                daily to keep your streak!
-              </Text>
-            </View>
-          )}
-        </View>
-      </View>
-
-      {/* DASHBOARD */}
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>DASHBOARD</Text>
-
-        <View style={styles.sectionCard}>
-          <Text style={styles.cardLabel}>QUICK ACTIONS</Text>
-
-          <Pressable
-            style={({ pressed }) => [
-              styles.primaryAction,
-              pressed && styles.pressed,
-            ]}
-            onPress={() => router.push('/start-training')}
-          >
-            <Text style={styles.actionTitle}>Start Training</Text>
-            <Text style={styles.actionDescription}>
-              Choose a workout routine
-            </Text>
-          </Pressable>
-
-          <View style={styles.secondaryActions}>
+          <View style={styles.streakGroup}>
             <Pressable
               style={({ pressed }) => [
-                styles.actionCard,
+                styles.streakContainer,
                 pressed && styles.pressed,
               ]}
-              onPress={() => router.push('/create-routine')}
+              onPress={() => setShowStreakInfo(!showStreakInfo)}
             >
-              <Text style={styles.actionTitle}>Create Routine</Text>
-              <Text style={styles.actionDescription}>
-                Build a new routine
-              </Text>
+              <Ionicons name="flame" size={21} color={RED} />
+              <Text style={styles.streakNumber}>{streak}</Text>
             </Pressable>
 
-            <Pressable
-              style={({ pressed }) => [
-                styles.actionCard,
-                pressed && styles.pressed,
-              ]}
-              onPress={() => router.push('/timer')}
-            >
-              <Text style={styles.actionTitle}>Rest Timer</Text>
-              <Text style={styles.actionDescription}>
-                Manage rest periods
-              </Text>
-            </Pressable>
+            {showStreakInfo && (
+              <View style={styles.streakTooltip}>
+                <Text style={styles.streakTooltipTitle}>
+                  DAILY STREAK
+                </Text>
+                <Text style={styles.streakTooltipText}>
+                  Consecutive days you've opened Hypertrophy. Open the app
+                  daily to keep your streak!
+                </Text>
+              </View>
+            )}
           </View>
         </View>
-      </View>
 
-      {/* WORKOUT CALENDAR */}
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>WORKOUT CALENDAR</Text>
+        {/* DASHBOARD */}
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>DASHBOARD</Text>
 
-        <View style={styles.sectionCard}>
-          <Text style={styles.cardLabel}>MONTHLY ACTIVITY</Text>
-          <Text style={styles.month}>{monthName}</Text>
+          <View style={styles.sectionCard}>
+            <Text style={styles.cardLabel}>QUICK ACTIONS</Text>
 
-          <View style={styles.calendar}>
-            {['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'].map(day => (
-              <View key={day} style={styles.calendarCell}>
-                <Text style={styles.weekday}>{day}</Text>
-              </View>
-            ))}
+            <Pressable
+              style={({ pressed }) => [
+                styles.primaryAction,
+                pressed && styles.pressed,
+              ]}
+              onPress={() => router.push('/start-training')}
+            >
+              <Text style={styles.actionTitle}>Start Training</Text>
+              <Text style={styles.actionDescription}>
+                Choose a workout routine
+              </Text>
+            </Pressable>
 
-            {Array.from({ length: firstDay.getDay() }).map((_, index) => (
-              <View key={`empty-${index}`} style={styles.calendarCell} />
-            ))}
+            <View style={styles.secondaryActions}>
+              <Pressable
+                style={({ pressed }) => [
+                  styles.actionCard,
+                  pressed && styles.pressed,
+                ]}
+                onPress={() => router.push('/create-routine')}
+              >
+                <Text style={styles.actionTitle}>Create Routine</Text>
+                <Text style={styles.actionDescription}>
+                  Build a new routine
+                </Text>
+              </Pressable>
 
-            {Array.from({ length: daysInMonth }, (_, index) => index + 1).map(day => {
-              const key = dateKey(day);
-              const isWorkout = completedDates.includes(key);
-              const isPast =
-                new Date(year, month, day) <
-                new Date(year, month, today.getDate());
-              const isToday = day === today.getDate();
+              <Pressable
+                style={({ pressed }) => [
+                  styles.actionCard,
+                  pressed && styles.pressed,
+                ]}
+                onPress={() => router.push('/timer')}
+              >
+                <Text style={styles.actionTitle}>Rest Timer</Text>
+                <Text style={styles.actionDescription}>
+                  Manage rest periods
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
 
-              return (
+        {/* TODAY'S STATUS */}
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>TODAY'S STATUS</Text>
+
+          <View style={styles.sectionCard}>
+            <Text style={styles.cardLabel}>SELECT YOUR DAY</Text>
+
+            <Text style={styles.statusDescription}>
+              Choose how today should appear on your workout calendar.
+              You can change or clear your selection anytime.
+            </Text>
+
+            <View style={styles.statusActions}>
+              <Pressable
+                style={({ pressed }) => [
+                  styles.statusButton,
+                  todayStatus === 'workout' && styles.workoutSelected,
+                  pressed && styles.pressed,
+                ]}
+                onPress={() => handleTodayStatus('workout')}
+              >
+                <Ionicons name="barbell-outline" size={18} color="#FFFFFF" />
+                <Text style={styles.statusButtonText}>WORKOUT</Text>
+              </Pressable>
+
+              <Pressable
+                style={({ pressed }) => [
+                  styles.statusButton,
+                  todayStatus === 'rest' && styles.restSelected,
+                  pressed && styles.pressed,
+                ]}
+                onPress={() => handleTodayStatus('rest')}
+              >
+                <Ionicons name="moon-outline" size={18} color="#FFFFFF" />
+                <Text style={styles.statusButtonText}>REST</Text>
+              </Pressable>
+
+              <Pressable
+                style={({ pressed }) => [
+                  styles.statusButton,
+                  todayStatus === 'skip' && styles.skipSelected,
+                  pressed && styles.pressed,
+                ]}
+                onPress={() => handleTodayStatus('skip')}
+              >
+                <Ionicons
+                  name="remove-circle-outline"
+                  size={18}
+                  color="#FFFFFF"
+                />
+                <Text style={styles.statusButtonText}>SKIP</Text>
+              </Pressable>
+            </View>
+
+            {todayStatus && (
+              <>
+                <Pressable
+                  style={styles.clearStatusButton}
+                  onPress={() => clearDayStatus(todayKey)}
+                >
+                  <Text style={styles.clearStatusText}>
+                    CLEAR SELECTION
+                  </Text>
+                </Pressable>
+
+                <Text style={styles.statusConfirmation}>
+                  Today is marked as a{' '}
+                  {todayStatus === 'workout'
+                    ? 'workout day'
+                    : todayStatus === 'rest'
+                      ? 'rest day'
+                      : 'skip day'}.
+                </Text>
+              </>
+            )}
+          </View>
+        </View>
+
+        {/* WORKOUT CALENDAR */}
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>WORKOUT CALENDAR</Text>
+
+          <View style={styles.sectionCard}>
+            <Text style={styles.cardLabel}>MONTHLY ACTIVITY</Text>
+
+            <View style={styles.monthNavigation}>
+              <Pressable
+                style={({ pressed }) => [
+                  styles.monthArrow,
+                  pressed && styles.pressed,
+                ]}
+                onPress={() => changeMonth(-1)}
+              >
+                <Ionicons
+                  name="chevron-back"
+                  size={20}
+                  color="#F2F4F4"
+                />
+              </Pressable>
+
+              <Text style={styles.month}>{monthName}</Text>
+
+              <Pressable
+                style={({ pressed }) => [
+                  styles.monthArrow,
+                  pressed && styles.pressed,
+                ]}
+                onPress={() => changeMonth(1)}
+              >
+                <Ionicons
+                  name="chevron-forward"
+                  size={20}
+                  color="#F2F4F4"
+                />
+              </Pressable>
+            </View>
+
+            {(currentYear !== today.getFullYear() ||
+              currentMonth !== today.getMonth()) && (
+              <Pressable
+                style={styles.currentMonthButton}
+                onPress={goToCurrentMonth}
+              >
+                <Ionicons name="today-outline" size={13} color={RED} />
+                <Text style={styles.currentMonthText}>
+                  BACK TO CURRENT MONTH
+                </Text>
+              </Pressable>
+            )}
+
+            <View style={styles.calendar}>
+              {['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'].map(day => (
                 <View key={day} style={styles.calendarCell}>
-                  <View
-                    style={[
-                      styles.day,
-                      isWorkout && styles.workoutDay,
-                      isPast && !isWorkout && styles.restDay,
-                      isToday && styles.today,
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.dayText,
-                        isWorkout && styles.workoutDayText,
+                  <Text style={styles.weekday}>{day}</Text>
+                </View>
+              ))}
+
+              {Array.from({ length: firstDay }).map((_, index) => (
+                <View
+                  key={`empty-${index}`}
+                  style={styles.calendarCell}
+                />
+              ))}
+
+              {Array.from(
+                { length: daysInMonth },
+                (_, index) => index + 1
+              ).map(day => {
+                const key = getDateKey(
+                  new Date(currentYear, currentMonth, day)
+                );
+
+                const isWorkout = completedDates.includes(key);
+                const isToday = key === todayKey;
+                const status = dayStatuses?.[key];
+
+                return (
+                  <View key={key} style={styles.calendarCell}>
+                    <Pressable
+                      onPress={() => setSelectedDate(key)}
+                      style={({ pressed }) => [
+                        styles.day,
+
+                        status === 'workout' && styles.workoutDay,
+                        status === 'rest' && styles.restDay,
+                        status === 'skip' && styles.skipDay,
+
+                        !status && isWorkout && styles.workoutDay,
+
+                        isToday && styles.today,
+                        pressed && styles.dayPressed,
                       ]}
                     >
-                      {day}
+                      <Text
+                        style={[
+                          styles.dayText,
+                          (status === 'workout' ||
+                            (!status && isWorkout)) &&
+                            styles.workoutDayText,
+                        ]}
+                      >
+                        {day}
+                      </Text>
+                    </Pressable>
+                  </View>
+                );
+              })}
+            </View>
+
+            {/* CALENDAR LEGEND */}
+            <View style={styles.legend}>
+              <View style={styles.legendItem}>
+                <View
+                  style={[styles.legendDot, { backgroundColor: RED }]}
+                />
+                <Text style={styles.legendText}>Workout</Text>
+              </View>
+
+              <View style={styles.legendItem}>
+                <View
+                  style={[
+                    styles.legendDot,
+                    { backgroundColor: '#444444' },
+                  ]}
+                />
+                <Text style={styles.legendText}>Rest day</Text>
+              </View>
+
+              <View style={styles.legendItem}>
+                <View
+                  style={[styles.legendDot, { backgroundColor: GOLD }]}
+                />
+                <Text style={styles.legendText}>Skip day</Text>
+              </View>
+
+              <View style={styles.legendItem}>
+                <View style={styles.todayLegendDot} />
+                <Text style={styles.legendText}>Today</Text>
+              </View>
+            </View>
+
+            <Text style={styles.calendarHint}>
+              Tap a date to view its activity.
+            </Text>
+          </View>
+        </View>
+
+        <View style={{ height: 25 }} />
+      </ScrollView>
+
+      {/* CALENDAR DATE DETAILS */}
+      <Modal
+        visible={selectedDate !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setSelectedDate(null)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.detailsModal}>
+            <View style={styles.modalHeader}>
+              <View style={styles.modalTitleContainer}>
+                <Text style={styles.modalEyebrow}>
+                  CALENDAR ACTIVITY
+                </Text>
+                <Text style={styles.modalTitle}>
+                  {selectedDateLabel}
+                </Text>
+              </View>
+
+              <Pressable
+                style={styles.closeButton}
+                onPress={() => setSelectedDate(null)}
+              >
+                <Ionicons name="close" size={22} color="#F2F4F4" />
+              </Pressable>
+            </View>
+
+            {selectedWorkout ? (
+              <ScrollView
+                style={styles.detailsScroll}
+                showsVerticalScrollIndicator={false}
+              >
+                <View style={styles.workoutSummary}>
+                  <View style={styles.summaryIcon}>
+                    <Ionicons
+                      name="barbell-outline"
+                      size={22}
+                      color={RED}
+                    />
+                  </View>
+
+                  <View style={styles.summaryText}>
+                    <Text style={styles.summaryLabel}>
+                      COMPLETED WORKOUT
+                    </Text>
+                    <Text style={styles.summaryTitle}>
+                      {selectedWorkout.routineName}
                     </Text>
                   </View>
                 </View>
-              );
-            })}
-          </View>
 
-          <View style={styles.legend}>
-            <View style={styles.legendItem}>
-              <View style={[styles.legendDot, { backgroundColor: RED }]} />
-              <Text style={styles.legendText}>Workout</Text>
-            </View>
+                <View style={styles.durationRow}>
+                  <Ionicons
+                    name="time-outline"
+                    size={16}
+                    color="#929B9C"
+                  />
+                  <Text style={styles.durationText}>
+                    Duration: {formatDuration(selectedWorkout.duration)}
+                  </Text>
+                </View>
 
-            <View style={styles.legendItem}>
-              <View style={[styles.legendDot, { backgroundColor: '#444444' }]} />
-              <Text style={styles.legendText}>Rest day</Text>
-            </View>
+                <Text style={styles.detailsSectionTitle}>EXERCISES</Text>
 
-            <View style={styles.legendItem}>
-              <View
-                style={[
-                  styles.legendDot,
-                  { borderWidth: 1, borderColor: '#FFFFFF' },
-                ]}
-              />
-              <Text style={styles.legendText}>Today</Text>
-            </View>
+                {selectedWorkout.exercises.map((exercise, index) => (
+                  <View key={exercise.id} style={styles.exerciseDetail}>
+                    <Text style={styles.exerciseDetailName}>
+                      {index + 1}. {exercise.name}
+                    </Text>
+
+                    {exercise.sets.map((set, setIndex) => (
+                      <View key={set.id} style={styles.setDetailRow}>
+                        <Text style={styles.setDetailLabel}>
+                          Set {setIndex + 1}
+                        </Text>
+
+                        <Text style={styles.setDetailValue}>
+                          {displayWeight(set.weight)} × {set.reps} reps
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                ))}
+              </ScrollView>
+            ) : selectedStatus ? (
+              <View style={styles.emptyActivity}>
+                <Ionicons
+                  name={
+                    selectedStatus === 'workout'
+                      ? 'barbell-outline'
+                      : selectedStatus === 'rest'
+                        ? 'moon-outline'
+                        : 'remove-circle-outline'
+                  }
+                  size={30}
+                  color="#929B9C"
+                />
+
+                <Text style={styles.emptyActivityTitle}>
+                  {selectedStatus === 'workout'
+                    ? 'Workout Day'
+                    : selectedStatus === 'rest'
+                      ? 'Rest Day'
+                      : 'Skip Day'}
+                </Text>
+
+                <Text style={styles.emptyActivityText}>
+                  This date was manually marked as a{' '}
+                  {selectedStatus === 'workout'
+                    ? 'workout day'
+                    : selectedStatus === 'rest'
+                      ? 'rest day'
+                      : 'skip day'}.
+                </Text>
+              </View>
+            ) : (
+              <View style={styles.emptyActivity}>
+                <Ionicons
+                  name="calendar-outline"
+                  size={30}
+                  color="#929B9C"
+                />
+
+                <Text style={styles.emptyActivityTitle}>No Activity</Text>
+
+                <Text style={styles.emptyActivityText}>
+                  There is no recorded workout or day status for this date.
+                </Text>
+              </View>
+            )}
+
+            {/* PAST DATE STATUS OPTIONS */}
+            {selectedDate && selectedDate < todayKey && (
+              <View style={styles.pastDateStatus}>
+                <Text style={styles.pastDateStatusTitle}>
+                  MARK THIS DAY
+                </Text>
+
+                <View style={styles.statusActions}>
+                  <Pressable
+                    style={({ pressed }) => [
+                      styles.statusButton,
+                      selectedStatus === 'workout' &&
+                        styles.workoutSelected,
+                      pressed && styles.pressed,
+                    ]}
+                    onPress={() =>
+                      handleSelectedDateStatus('workout')
+                    }
+                  >
+                    <Ionicons
+                      name="barbell-outline"
+                      size={18}
+                      color="#FFFFFF"
+                    />
+                    <Text style={styles.statusButtonText}>
+                      WORKOUT
+                    </Text>
+                  </Pressable>
+
+                  <Pressable
+                    style={({ pressed }) => [
+                      styles.statusButton,
+                      selectedStatus === 'rest' &&
+                        styles.restSelected,
+                      pressed && styles.pressed,
+                    ]}
+                    onPress={() =>
+                      handleSelectedDateStatus('rest')
+                    }
+                  >
+                    <Ionicons
+                      name="moon-outline"
+                      size={18}
+                      color="#FFFFFF"
+                    />
+                    <Text style={styles.statusButtonText}>
+                      REST
+                    </Text>
+                  </Pressable>
+
+                  <Pressable
+                    style={({ pressed }) => [
+                      styles.statusButton,
+                      selectedStatus === 'skip' &&
+                        styles.skipSelected,
+                      pressed && styles.pressed,
+                    ]}
+                    onPress={() =>
+                      handleSelectedDateStatus('skip')
+                    }
+                  >
+                    <Ionicons
+                      name="remove-circle-outline"
+                      size={18}
+                      color="#FFFFFF"
+                    />
+                    <Text style={styles.statusButtonText}>
+                      SKIP
+                    </Text>
+                  </Pressable>
+                </View>
+
+                {selectedStatus && (
+                  <Pressable
+                    style={styles.clearStatusButton}
+                    onPress={() => clearDayStatus(selectedDate)}
+                  >
+                    <Text style={styles.clearStatusText}>
+                      CLEAR SELECTION
+                    </Text>
+                  </Pressable>
+                )}
+              </View>
+            )}
+
+            <Pressable
+              style={({ pressed }) => [
+                styles.modalDoneButton,
+                pressed && styles.pressed,
+              ]}
+              onPress={() => setSelectedDate(null)}
+            >
+              <Text style={styles.modalDoneText}>CLOSE</Text>
+            </Pressable>
           </View>
         </View>
-      </View>
-
-      <View style={{ height: 25 }} />
-    </ScrollView>
+      </Modal>
+    </>
   );
 }
 
@@ -499,10 +1001,106 @@ const styles = StyleSheet.create({
     transform: [{ scale: 0.98 }],
   },
 
+  statusDescription: {
+    color: '#929B9C',
+    fontSize: 12,
+    lineHeight: 18,
+    marginBottom: 16,
+    fontFamily: 'Roboto',
+  },
+  statusActions: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  statusButton: {
+    flex: 1,
+    minHeight: 48,
+    flexDirection: 'column',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    backgroundColor: '#202829',
+    borderWidth: 1,
+    borderColor: '#465051',
+    borderRadius: 5,
+    paddingHorizontal: 4,
+    paddingVertical: 8,
+  },
+  statusButtonText: {
+    color: '#B7C0C0',
+    fontSize: 9,
+    fontWeight: 'bold',
+    letterSpacing: 0.5,
+    fontFamily: 'Roboto',
+  },
+  workoutSelected: {
+    backgroundColor: RED,
+    borderColor: RED,
+  },
+  restSelected: {
+    backgroundColor: '#444444',
+    borderColor: '#777777',
+  },
+  skipSelected: {
+    backgroundColor: GOLD,
+    borderColor: '#B7791F',
+  },
+  clearStatusButton: {
+    alignSelf: 'center',
+    paddingVertical: 12,
+    paddingHorizontal: 15,
+    marginTop: 5,
+  },
+  clearStatusText: {
+    color: RED,
+    fontSize: 10,
+    fontWeight: 'bold',
+    letterSpacing: 1,
+    fontFamily: 'Roboto',
+  },
+  statusConfirmation: {
+    color: '#929B9C',
+    fontSize: 11,
+    textAlign: 'center',
+    marginTop: 2,
+    fontFamily: 'Roboto',
+  },
+
+  monthNavigation: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+  },
+  monthArrow: {
+    width: 34,
+    height: 34,
+    borderRadius: 5,
+    backgroundColor: '#202829',
+    borderWidth: 1,
+    borderColor: '#465051',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   month: {
     color: '#AAB2B2',
     fontSize: 14,
-    marginBottom: 12,
+    fontWeight: '500',
+    fontFamily: 'Roboto',
+  },
+  currentMonthButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 8,
+    marginBottom: 8,
+  },
+  currentMonthText: {
+    color: RED,
+    fontSize: 9,
+    fontWeight: 'bold',
+    letterSpacing: 1,
     fontFamily: 'Roboto',
   },
   calendar: {
@@ -540,11 +1138,18 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
   },
   restDay: {
-    backgroundColor: '#292929',
+    backgroundColor: '#444444',
+  },
+  skipDay: {
+    backgroundColor: GOLD,
   },
   today: {
     borderWidth: 1,
     borderColor: '#FFFFFF',
+  },
+  dayPressed: {
+    opacity: 0.65,
+    transform: [{ scale: 0.92 }],
   },
   legend: {
     flexDirection: 'row',
@@ -562,9 +1167,209 @@ const styles = StyleSheet.create({
     height: 10,
     borderRadius: 5,
   },
+  todayLegendDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    borderWidth: 1,
+    borderColor: '#FFFFFF',
+  },
   legendText: {
     color: '#AAAAAA',
     fontSize: 11,
+    fontFamily: 'Roboto',
+  },
+  calendarHint: {
+    color: '#777F80',
+    fontSize: 10,
+    textAlign: 'center',
+    marginTop: 15,
+    fontFamily: 'Roboto',
+  },
+
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.75)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 22,
+  },
+  detailsModal: {
+    width: '100%',
+    maxHeight: '82%',
+    backgroundColor: '#293233',
+    borderWidth: 1,
+    borderColor: '#465051',
+    borderRadius: 7,
+    padding: 20,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    marginBottom: 20,
+  },
+  modalTitleContainer: {
+    flex: 1,
+    paddingRight: 10,
+  },
+  modalEyebrow: {
+    color: RED,
+    fontSize: 9,
+    fontWeight: 'bold',
+    letterSpacing: 1.5,
+    marginBottom: 6,
+    fontFamily: 'Roboto',
+  },
+  modalTitle: {
+    color: '#F2F4F4',
+    fontSize: 17,
+    fontWeight: 'bold',
+    fontFamily: 'Roboto',
+  },
+  closeButton: {
+    width: 32,
+    height: 32,
+    borderRadius: 5,
+    backgroundColor: '#202829',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  detailsScroll: {
+    flexGrow: 0,
+  },
+  workoutSummary: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: '#202829',
+    borderRadius: 5,
+    padding: 13,
+  },
+  summaryIcon: {
+    width: 42,
+    height: 42,
+    borderRadius: 5,
+    backgroundColor: '#352729',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  summaryText: {
+    flex: 1,
+  },
+  summaryLabel: {
+    color: '#929B9C',
+    fontSize: 9,
+    letterSpacing: 1,
+    marginBottom: 5,
+    fontFamily: 'Roboto',
+  },
+  summaryTitle: {
+    color: '#F2F4F4',
+    fontSize: 14,
+    fontWeight: 'bold',
+    fontFamily: 'Roboto',
+  },
+  durationRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    marginTop: 13,
+    marginBottom: 20,
+  },
+  durationText: {
+    color: '#B7C0C0',
+    fontSize: 12,
+    fontFamily: 'Roboto',
+  },
+  detailsSectionTitle: {
+    color: '#929B9C',
+    fontSize: 10,
+    letterSpacing: 1.3,
+    marginBottom: 10,
+    fontFamily: 'Roboto',
+  },
+  exerciseDetail: {
+    backgroundColor: '#202829',
+    borderWidth: 1,
+    borderColor: '#394344',
+    borderRadius: 5,
+    padding: 12,
+    marginBottom: 9,
+  },
+  exerciseDetailName: {
+    color: '#F2F4F4',
+    fontSize: 13,
+    fontWeight: 'bold',
+    marginBottom: 10,
+    fontFamily: 'Roboto',
+  },
+  setDetailRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingVertical: 5,
+    borderTopWidth: 1,
+    borderTopColor: '#303839',
+  },
+  setDetailLabel: {
+    color: '#929B9C',
+    fontSize: 11,
+    fontFamily: 'Roboto',
+  },
+  setDetailValue: {
+    color: '#DCE0E0',
+    fontSize: 11,
+    fontWeight: '500',
+    fontFamily: 'Roboto',
+  },
+  emptyActivity: {
+    alignItems: 'center',
+    paddingVertical: 25,
+  },
+  emptyActivityTitle: {
+    color: '#F2F4F4',
+    fontSize: 14,
+    fontWeight: 'bold',
+    marginTop: 12,
+    fontFamily: 'Roboto',
+  },
+  emptyActivityText: {
+    color: '#929B9C',
+    fontSize: 11,
+    textAlign: 'center',
+    lineHeight: 17,
+    marginTop: 6,
+    fontFamily: 'Roboto',
+  },
+
+  // PAST DATE STATUS OPTIONS
+  pastDateStatus: {
+    marginTop: 20,
+    paddingTop: 15,
+    borderTopWidth: 1,
+    borderTopColor: '#465051',
+  },
+  pastDateStatusTitle: {
+    color: '#929B9C',
+    fontSize: 10,
+    fontWeight: 'bold',
+    letterSpacing: 1.3,
+    marginBottom: 12,
+    fontFamily: 'Roboto',
+  },
+
+  modalDoneButton: {
+    backgroundColor: RED,
+    borderRadius: 5,
+    paddingVertical: 14,
+    alignItems: 'center',
+    marginTop: 18,
+  },
+  modalDoneText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: 'bold',
+    letterSpacing: 1,
     fontFamily: 'Roboto',
   },
 });
