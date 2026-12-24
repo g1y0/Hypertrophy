@@ -1,7 +1,8 @@
 
-import { useRouter } from 'expo-router';
-import { useState } from 'react';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useCallback, useState } from 'react';
 import {
+  BackHandler,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -132,8 +133,50 @@ export default function CreateRoutineScreen() {
     title: string;
     message: string;
     buttonText: string;
+    secondaryButtonText?: string;
     onConfirm?: () => void;
   } | null>(null);
+
+  // Check whether the user has entered anything unsaved.
+  const hasUnsavedChanges =
+    name.trim().length > 0 ||
+    exercises.length > 0 ||
+    exerciseName.trim().length > 0 ||
+    sets !== '3' ||
+    reps !== '10';
+
+  // Handle both the in-screen and Android hardware back buttons.
+  const handleExitAttempt = useCallback(() => {
+    if (!hasUnsavedChanges) {
+      router.back();
+      return;
+    }
+
+    setNotification({
+      title: 'UNSAVED ROUTINE',
+      message:
+        'Your routine has not been saved. Are you sure you want to exit? Your changes will be lost.',
+      buttonText: 'EXIT',
+      secondaryButtonText: 'KEEP EDITING',
+      onConfirm: () => {
+        router.back();
+      },
+    });
+  }, [hasUnsavedChanges, router]);
+
+  useFocusEffect(
+    useCallback(() => {
+      const subscription = BackHandler.addEventListener(
+        'hardwareBackPress',
+        () => {
+          handleExitAttempt();
+          return true;
+        }
+      );
+
+      return () => subscription.remove();
+    }, [handleExitAttempt])
+  );
 
   const filteredExercises = EXERCISE_DATABASE.filter(exercise => {
     const matchesGroup =
@@ -147,8 +190,8 @@ export default function CreateRoutineScreen() {
     return matchesGroup && matchesSearch;
   });
 
-  const selectLibraryExercise = (exerciseName: string) => {
-    setExerciseName(exerciseName);
+  const selectLibraryExercise = (selectedExerciseName: string) => {
+    setExerciseName(selectedExerciseName);
     setLibraryVisible(false);
   };
 
@@ -218,7 +261,9 @@ export default function CreateRoutineScreen() {
       title: 'ROUTINE SAVED',
       message: 'Your new routine has been successfully created.',
       buttonText: 'DONE',
-      onConfirm: () => router.back(),
+      onConfirm: () => {
+        router.back();
+      },
     });
   };
 
@@ -235,7 +280,7 @@ export default function CreateRoutineScreen() {
         ]}
         keyboardShouldPersistTaps="handled"
       >
-        <Pressable onPress={() => router.back()}>
+        <Pressable onPress={handleExitAttempt}>
           <Text style={styles.back}>‹  BACK</Text>
         </Pressable>
 
@@ -467,6 +512,7 @@ export default function CreateRoutineScreen() {
         title={notification?.title ?? ''}
         message={notification?.message ?? ''}
         buttonText={notification?.buttonText ?? 'OK'}
+        secondaryButtonText={notification?.secondaryButtonText}
         onClose={() => setNotification(null)}
         onConfirm={notification?.onConfirm}
       />

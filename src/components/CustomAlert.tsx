@@ -54,7 +54,43 @@ export default function CustomAlert({
     CONFETTI.map(() => new Animated.Value(0))
   ).current;
 
+  const cardOpacity = useRef(new Animated.Value(0)).current;
+  const cardScale = useRef(new Animated.Value(0.94)).current;
+  const overlayOpacity = useRef(new Animated.Value(0)).current;
+
   const isWorkoutCompleted = title === 'WORKOUT COMPLETED';
+
+  useEffect(() => {
+    if (!visible) {
+      cardOpacity.setValue(0);
+      cardScale.setValue(0.94);
+      overlayOpacity.setValue(0);
+      return;
+    }
+
+    Animated.parallel([
+      Animated.timing(overlayOpacity, {
+        toValue: 1,
+        duration: 130,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: true,
+      }),
+      Animated.parallel([
+        Animated.timing(cardOpacity, {
+          toValue: 1,
+          duration: 170,
+          easing: Easing.out(Easing.quad),
+          useNativeDriver: true,
+        }),
+        Animated.spring(cardScale, {
+          toValue: 1,
+          speed: 24,
+          bounciness: 3,
+          useNativeDriver: true,
+        }),
+      ]),
+    ]).start();
+  }, [visible, cardOpacity, cardScale, overlayOpacity]);
 
   useEffect(() => {
     if (!visible || !isWorkoutCompleted) return;
@@ -64,8 +100,8 @@ export default function CustomAlert({
 
       Animated.timing(animation, {
         toValue: 1,
-        duration: 2200,
-        delay: index * 35,
+        duration: 1600,
+        delay: index * 25,
         easing: Easing.out(Easing.quad),
         useNativeDriver: true,
       }).start();
@@ -85,12 +121,16 @@ export default function CustomAlert({
     <Modal
       visible={visible}
       transparent
-      animationType="fade"
+      animationType="none"
       statusBarTranslucent
       onRequestClose={onClose}
     >
-      <View style={styles.overlay}>
-        {/* Confetti animation */}
+      <Animated.View
+        style={[
+          styles.overlay,
+          { opacity: overlayOpacity },
+        ]}
+      >
         {isWorkoutCompleted && (
           <View
             pointerEvents="none"
@@ -137,7 +177,15 @@ export default function CustomAlert({
           </View>
         )}
 
-        <View style={styles.card}>
+        <Animated.View
+          style={[
+            styles.card,
+            {
+              opacity: cardOpacity,
+              transform: [{ scale: cardScale }],
+            },
+          ]}
+        >
           <View style={styles.header}>
             <Text style={styles.title}>{title}</Text>
 
@@ -171,8 +219,8 @@ export default function CustomAlert({
               <Text style={styles.primaryText}>{buttonText}</Text>
             </Pressable>
           </View>
-        </View>
-      </View>
+        </Animated.View>
+      </Animated.View>
     </Modal>
   );
 }

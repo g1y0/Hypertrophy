@@ -11,7 +11,7 @@ import React, {
 import { supabase } from '../../lib/supabase';
 
 export type WeightUnit = 'kg' | 'lbs';
-export type DayStatus = 'rest' | 'skip';
+export type DayStatus = 'workout' | 'rest' | 'skip';
 export type DayStatuses = Record<string, DayStatus>;
 
 export type Exercise = {
@@ -331,6 +331,89 @@ export function WorkoutProvider({
     ].join('-');
   };
 
+  // Sync a manually selected calendar status to every current Huddle.
+  const syncDayStatusToHuddles = async (
+    date: string,
+    status: DayStatus
+  ) => {
+    try {
+      const {
+        data: { user },
+        error: userError,
+      } = await supabase.auth.getUser();
+
+      if (userError) throw userError;
+      if (!user) return;
+
+      const { data: memberships, error: membershipError } =
+        await supabase
+          .from('huddle_members')
+          .select('huddle_id')
+          .eq('user_id', user.id);
+
+      if (membershipError) throw membershipError;
+      if (!memberships?.length) return;
+
+      const rows = memberships.map(member => ({
+        huddle_id: member.huddle_id,
+        user_id: user.id,
+        calendar_date: date,
+        status,
+      }));
+
+      const { error: upsertError } = await supabase
+        .from('huddle_calendar_statuses')
+        .upsert(rows, {
+          onConflict: 'huddle_id,user_id,calendar_date',
+        });
+
+      if (upsertError) throw upsertError;
+    } catch (error) {
+      console.error(
+        'Failed to sync calendar status to Huddles:',
+        error
+      );
+    }
+  };
+
+  // Remove a manually selected status from all current Huddles.
+  const clearCloudDayStatus = async (date: string) => {
+    try {
+      const {
+        data: { user },
+        error: userError,
+      } = await supabase.auth.getUser();
+
+      if (userError) throw userError;
+      if (!user) return;
+
+      const { data: memberships, error: membershipError } =
+        await supabase
+          .from('huddle_members')
+          .select('huddle_id')
+          .eq('user_id', user.id);
+
+      if (membershipError) throw membershipError;
+      if (!memberships?.length) return;
+
+      const huddleIds = memberships.map(member => member.huddle_id);
+
+      const { error: deleteError } = await supabase
+        .from('huddle_calendar_statuses')
+        .delete()
+        .eq('user_id', user.id)
+        .eq('calendar_date', date)
+        .in('huddle_id', huddleIds);
+
+      if (deleteError) throw deleteError;
+    } catch (error) {
+      console.error(
+        'Failed to clear Huddle calendar status:',
+        error
+      );
+    }
+  };
+
   const completeWorkout = () => {
     const key = dateKeyForToday();
 
@@ -339,6 +422,10 @@ export function WorkoutProvider({
     );
 
     // A completed workout takes priority over a manual day status.
+    if (dayStatuses[key]) {
+      void clearCloudDayStatus(key);
+    }
+
     setDayStatuses(current => {
       if (!(key in current)) return current;
 
@@ -354,6 +441,9 @@ export function WorkoutProvider({
         ...current,
         [date]: status,
       }));
+
+      // Keep the personal calendar responsive even if cloud sync fails.
+      void syncDayStatusToHuddles(date, status);
     },
     []
   );
@@ -366,6 +456,8 @@ export function WorkoutProvider({
       delete updated[date];
       return updated;
     });
+
+    void clearCloudDayStatus(date);
   }, []);
 
   // Share completed workouts and notify Huddle members.

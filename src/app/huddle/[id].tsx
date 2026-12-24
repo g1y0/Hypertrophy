@@ -630,6 +630,27 @@ export default function HuddleDetailsScreen() {
               </View>
               <Text style={styles.chevron}>›</Text>
             </Pressable>
+
+            <Pressable
+              style={({ pressed }) => [
+                styles.navigationCard,
+                pressed && styles.pressed,
+              ]}
+              onPress={() =>
+                router.push({
+                  pathname: '/huddle/[id]/calendar',
+                  params: { id: huddle.id },
+                })
+              }
+            >
+              <View style={styles.navigationInfo}>
+                <Text style={styles.navigationTitle}>HUDDLE CALENDAR</Text>
+                <Text style={styles.navigationDescription}>
+                  View workout, rest, and skip days for every member.
+                </Text>
+              </View>
+              <Text style={styles.chevron}>›</Text>
+            </Pressable>
           </View>
         </View>
 
@@ -802,20 +823,20 @@ const styles = StyleSheet.create({
   },
   header: {
     alignItems: 'center',
-    marginTop: 25,
-    marginBottom: 28,
+    marginTop: 20,
+    marginBottom: 22,
   },
   huddleIconWrapper: {
-    width: 100,
-    height: 100,
-    marginBottom: 15,
+    width: 90,
+    height: 90,
+    marginBottom: 13,
     position: 'relative',
     overflow: 'visible',
   },
   huddleIcon: {
-    width: 100,
-    height: 100,
-    borderRadius: 22,
+    width: 90,
+    height: 90,
+    borderRadius: 20,
     backgroundColor: '#354041',
     justifyContent: 'center',
     alignItems: 'center',
@@ -867,7 +888,7 @@ const styles = StyleSheet.create({
     fontFamily: 'Roboto',
   },
   section: {
-    marginTop: 32,
+    marginTop: 26,
   },
   sectionTitle: {
     color: '#B7C0C0',
@@ -880,19 +901,21 @@ const styles = StyleSheet.create({
     color: '#929B9C',
     fontSize: 10,
     lineHeight: 16,
-    marginTop: 7,
-    marginBottom: 14,
+    marginTop: 6,
+    marginBottom: 13,
     fontFamily: 'Roboto',
   },
   navigationList: {
-    gap: 11,
+    gap: 9,
   },
   navigationCard: {
     backgroundColor: '#293233',
     borderWidth: 1,
     borderColor: '#465051',
-    borderRadius: 12,
-    padding: 17,
+    borderRadius: 10,
+    paddingHorizontal: 15,
+    paddingVertical: 15,
+    minHeight: 75,
     flexDirection: 'row',
     alignItems: 'center',
   },
@@ -916,13 +939,13 @@ const styles = StyleSheet.create({
   chevron: {
     color: RED,
     fontSize: 25,
-    marginLeft: 8,
+    marginLeft: 10,
   },
   sectionHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 13,
+    marginBottom: 12,
   },
   memberCount: {
     color: '#929B9C',
