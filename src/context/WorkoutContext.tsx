@@ -32,6 +32,7 @@ export type WorkoutSet = {
   weight: number;
   reps: number;
   completed: boolean;
+  isBodyweight?: boolean;
 };
 
 export type SessionExercise = {
@@ -112,6 +113,24 @@ const DEFAULT_REST_TIMER: RestTimer = {
 
 const WorkoutContext = createContext<WorkoutContextType | null>(null);
 
+const getRecordDateKey = (date: string | Date | undefined) => {
+  if (!date) return '';
+
+  if (typeof date === 'string' && /^\d{4}-\d{2}-\d{2}/.test(date)) {
+    return date.slice(0, 10);
+  }
+
+  const parsed = new Date(date);
+
+  if (Number.isNaN(parsed.getTime())) return '';
+
+  return [
+    parsed.getFullYear(),
+    String(parsed.getMonth() + 1).padStart(2, '0'),
+    String(parsed.getDate()).padStart(2, '0'),
+  ].join('-');
+};
+
 export function WorkoutProvider({
   children,
 }: {
@@ -191,13 +210,11 @@ export function WorkoutProvider({
       } catch (error) {
         console.error('Failed to load workout data:', error);
       } finally {
-        if (mounted) {
-          setIsLoaded(true);
-        }
+        if (mounted) setIsLoaded(true);
       }
     };
 
-    loadData();
+    void loadData();
 
     return () => {
       mounted = false;
@@ -226,7 +243,7 @@ export function WorkoutProvider({
       }
     };
 
-    saveData();
+    void saveData();
   }, [
     routines,
     completedDates,
@@ -442,7 +459,6 @@ export function WorkoutProvider({
         [date]: status,
       }));
 
-      // Keep the personal calendar responsive even if cloud sync fails.
       void syncDayStatusToHuddles(date, status);
     },
     []
@@ -547,6 +563,57 @@ export function WorkoutProvider({
     }
   };
 
+  // Delete a workout from every Huddle where it was shared.
+  const deleteSharedWorkout = async (workoutId: string) => {
+    try {
+      const {
+        data: { user },
+        error: userError,
+      } = await supabase.auth.getUser();
+
+      if (userError) throw userError;
+      if (!user) return;
+
+      const { error } = await supabase
+        .from('shared_workouts')
+        .delete()
+        .eq('user_id', user.id)
+        .eq('workout_id', workoutId);
+
+      if (error) throw error;
+    } catch (error) {
+      console.error(
+        'Failed to delete shared Huddle workout:',
+        error
+      );
+    }
+  };
+
+  // Delete all of this user's shared workouts from every Huddle.
+  const deleteAllSharedWorkouts = async () => {
+    try {
+      const {
+        data: { user },
+        error: userError,
+      } = await supabase.auth.getUser();
+
+      if (userError) throw userError;
+      if (!user) return;
+
+      const { error } = await supabase
+        .from('shared_workouts')
+        .delete()
+        .eq('user_id', user.id);
+
+      if (error) throw error;
+    } catch (error) {
+      console.error(
+        'Failed to clear shared Huddle workouts:',
+        error
+      );
+    }
+  };
+
   const saveWorkout = (record: WorkoutRecord) => {
     setWorkoutHistory(current => [record, ...current]);
     completeWorkout();
@@ -556,13 +623,38 @@ export function WorkoutProvider({
   };
 
   const deleteWorkout = (workoutId: string) => {
-    setWorkoutHistory(current =>
-      current.filter(workout => workout.id !== workoutId)
+    const deletedWorkout = workoutHistory.find(
+      workout => workout.id === workoutId
     );
+
+    const remainingWorkouts = workoutHistory.filter(
+      workout => workout.id !== workoutId
+    );
+
+    setWorkoutHistory(remainingWorkouts);
+
+    if (deletedWorkout) {
+      const deletedDate = getRecordDateKey(deletedWorkout.date);
+
+      const dateStillHasWorkout = remainingWorkouts.some(
+        workout => getRecordDateKey(workout.date) === deletedDate
+      );
+
+      if (!dateStillHasWorkout && deletedDate) {
+        setCompletedDates(current =>
+          current.filter(date => date !== deletedDate)
+        );
+      }
+    }
+
+    void deleteSharedWorkout(workoutId);
   };
 
   const clearWorkoutHistory = () => {
     setWorkoutHistory([]);
+    setCompletedDates([]);
+
+    void deleteAllSharedWorkouts();
   };
 
   const updateActiveWorkout = useCallback(

@@ -1,4 +1,3 @@
-
 import Constants from 'expo-constants';
 import * as Device from 'expo-device';
 import * as Notifications from 'expo-notifications';
@@ -10,6 +9,11 @@ import { supabase } from '../../lib/supabase';
 import { useAuth } from '../context/AuthContext';
 
 const DAILY_REMINDER_TYPE = 'daily-workout-reminder';
+const REST_TIMER_NOTIFICATION_TYPE = 'rest-timer-complete';
+
+const REST_TIMER_CHANNEL_ID = 'rest-timer-v2';
+const REST_TIMER_SOUND = 'rest-complete.wav';
+
 const REMINDER_DAYS = 30;
 
 const DAILY_MESSAGES = [
@@ -85,7 +89,6 @@ function getNextReminderDates(): Date[] {
       0
     );
 
-    // Skip today's reminder if 7 AM has already passed.
     if (reminderDate.getTime() <= now.getTime()) {
       continue;
     }
@@ -96,13 +99,20 @@ function getNextReminderDates(): Date[] {
   return dates;
 }
 
+// Handle foreground notifications.
 Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowBanner: true,
-    shouldShowList: true,
-    shouldPlaySound: true,
-    shouldSetBadge: false,
-  }),
+  handleNotification: async notification => {
+    const isRestTimer =
+      notification.request.content.data?.type ===
+      REST_TIMER_NOTIFICATION_TYPE;
+
+    return {
+      shouldShowBanner: !isRestTimer,
+      shouldShowList: !isRestTimer,
+      shouldPlaySound: true,
+      shouldSetBadge: false,
+    };
+  },
 });
 
 export default function PushNotificationRegistrar() {
@@ -123,8 +133,6 @@ export default function PushNotificationRegistrar() {
 
     async function registerDevice() {
       try {
-        let dailyChannelCreated = false;
-
         // Huddle notification channel.
         try {
           await Notifications.setNotificationChannelAsync(
@@ -155,11 +163,28 @@ export default function PushNotificationRegistrar() {
               sound: 'default',
             }
           );
-
-          dailyChannelCreated = true;
         } catch (error) {
           console.warn(
             'Could not create daily reminder channel:',
+            error
+          );
+        }
+
+        // Rest Timer channel with custom sound.
+        try {
+          await Notifications.setNotificationChannelAsync(
+            REST_TIMER_CHANNEL_ID,
+            {
+              name: 'Rest Timer',
+              importance: Notifications.AndroidImportance.MAX,
+              vibrationPattern: [0, 250, 250, 250],
+              lightColor: '#EF4444',
+              sound: REST_TIMER_SOUND,
+            }
+          );
+        } catch (error) {
+          console.warn(
+            'Could not create Rest Timer notification channel:',
             error
           );
         }
@@ -193,7 +218,6 @@ export default function PushNotificationRegistrar() {
                 DAILY_REMINDER_TYPE
             );
 
-          // Remove existing reminders before rebuilding.
           for (const reminder of existingReminders) {
             if (cancelled) return;
 
@@ -218,9 +242,7 @@ export default function PushNotificationRegistrar() {
             const trigger: Notifications.DateTriggerInput = {
               type: Notifications.SchedulableTriggerInputTypes.DATE,
               date: reminderDates[i],
-              ...(dailyChannelCreated
-                ? { channelId: 'daily-reminders' }
-                : {}),
+              channelId: 'daily-reminders',
             };
 
             await Notifications.scheduleNotificationAsync({
@@ -237,7 +259,7 @@ export default function PushNotificationRegistrar() {
           }
 
           console.log(
-            `${reminderDates.length} daily reminders scheduled.`
+            reminderDates.length + ' daily reminders scheduled.'
           );
         } catch (error) {
           console.error(
@@ -247,6 +269,18 @@ export default function PushNotificationRegistrar() {
         }
 
         if (cancelled) return;
+
+        // Skip remote push registration in Expo Go.
+        // Local notifications remain available.
+        if (
+          Constants.executionEnvironment ===
+          Constants.ExecutionEnvironment.StoreClient
+        ) {
+          console.log(
+            'Expo Go detected. Skipping remote push registration.'
+          );
+          return;
+        }
 
         // Register device for Huddle push notifications.
         const projectId =

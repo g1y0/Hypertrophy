@@ -1,13 +1,17 @@
 
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import {
+  useFocusEffect,
+  useLocalSearchParams,
+  useRouter,
+} from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-    ActivityIndicator,
-    Pressable,
-    ScrollView,
-    StyleSheet,
-    Text,
-    View,
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
 } from 'react-native';
 
 import { supabase } from '../../../../lib/supabase';
@@ -15,13 +19,15 @@ import { useAuth } from '../../../context/AuthContext';
 import type { DayStatus, WorkoutRecord } from '../../../context/WorkoutContext';
 
 const RED = '#EF4444';
-const GOLD = '#76501E';
+const GOLD = '#C08A35';
+const REST = '#687477';
 const MUTED = '#929B9C';
 
 type Member = {
   user_id: string;
   display_name: string;
   role: string;
+  account_created_at: string | null;
 };
 
 type CalendarStatus = {
@@ -40,14 +46,33 @@ type MemberDay = {
   member: Member;
   status: DayStatus | null;
   workouts: string[];
+  automaticallySkipped: boolean;
 };
 
-const formatDateKey = (date: Date) => {
-  return [
+type StatusSummary = {
+  workout: number;
+  rest: number;
+  skip: number;
+  total: number;
+};
+
+const STATUS_ORDER: DayStatus[] = ['workout', 'rest', 'skip'];
+
+const formatDateKey = (date: Date) =>
+  [
     date.getFullYear(),
     String(date.getMonth() + 1).padStart(2, '0'),
     String(date.getDate()).padStart(2, '0'),
   ].join('-');
+
+const getAccountCreationDateKey = (timestamp: string | null) => {
+  if (!timestamp) return null;
+
+  const parsed = new Date(timestamp);
+
+  if (Number.isNaN(parsed.getTime())) return null;
+
+  return formatDateKey(parsed);
 };
 
 const getWorkoutDateKey = (date: string | Date | undefined) => {
@@ -78,9 +103,16 @@ const getStatusLabel = (status: DayStatus | null) => {
 
 const getStatusColor = (status: DayStatus | null) => {
   if (status === 'workout') return RED;
-  if (status === 'rest') return '#444444';
+  if (status === 'rest') return REST;
   if (status === 'skip') return GOLD;
-  return MUTED;
+  return '#596364';
+};
+
+const getStatusDescription = (status: DayStatus | null) => {
+  if (status === 'workout') return 'Completed a workout';
+  if (status === 'rest') return 'Taking a rest day';
+  if (status === 'skip') return 'Marked as a skip day';
+  return 'No status recorded';
 };
 
 export default function HuddleCalendarScreen() {
@@ -96,9 +128,9 @@ export default function HuddleCalendarScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [selectedMemberId, setSelectedMemberId] = useState('all');
-  const [selectedDate, setSelectedDate] = useState(
-    formatDateKey(new Date())
-  );
+  const [selectedDate, setSelectedDate] = useState(formatDateKey(new Date()));
+
+  const todayKey = formatDateKey(new Date());
 
   const [displayMonth, setDisplayMonth] = useState(() => {
     const now = new Date();
@@ -132,12 +164,17 @@ export default function HuddleCalendarScreen() {
       const memberRows = memberData ?? [];
       const userIds = memberRows.map(member => member.user_id);
 
-      let profileMap = new Map<string, string>();
+      type ProfileInfo = {
+        display_name: string;
+        account_created_at: string | null;
+      };
+
+      let profileMap = new Map<string, ProfileInfo>();
 
       if (userIds.length > 0) {
         const { data: profileData, error: profileError } = await supabase
           .from('profiles')
-          .select('id, display_name')
+          .select('id, display_name, account_created_at')
           .in('id', userIds);
 
         if (profileError) throw profileError;
@@ -145,16 +182,24 @@ export default function HuddleCalendarScreen() {
         profileMap = new Map(
           (profileData ?? []).map(profile => [
             profile.id,
-            profile.display_name || 'Athlete',
+            {
+              display_name: profile.display_name || 'Athlete',
+              account_created_at: profile.account_created_at,
+            },
           ])
         );
       }
 
-      const memberResults: Member[] = memberRows.map(member => ({
-        user_id: member.user_id,
-        role: member.role,
-        display_name: profileMap.get(member.user_id) || 'Athlete',
-      }));
+      const memberResults: Member[] = memberRows.map(member => {
+        const profile = profileMap.get(member.user_id);
+
+        return {
+          user_id: member.user_id,
+          role: member.role,
+          display_name: profile?.display_name || 'Athlete',
+          account_created_at: profile?.account_created_at ?? null,
+        };
+      });
 
       setMembers(memberResults);
 
@@ -186,12 +231,59 @@ export default function HuddleCalendarScreen() {
     }
   }, [user, id]);
 
-  useEffect(() => {
-    if (!authLoading) {
-      void fetchCalendar();
-    }
-  }, [authLoading, fetchCalendar]);
+  // Refresh whenever the Huddle Calendar screen becomes active.
+  useFocusEffect(
+    useCallback(() => {
+      if (!authLoading && user) {
+        void fetchCalendar();
+      }
+    }, [authLoading, user, fetchCalendar])
+  );
 
+  // Listen for calendar status and workout changes in this Huddle.
+  useEffect(() => {
+    if (!user || !id || authLoading) return;
+
+    const channel = supabase
+      .channel(`huddle-calendar-sync-${id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'huddle_calendar_statuses',
+          filter: `huddle_id=eq.${id}`,
+        },
+        () => {
+          void fetchCalendar();
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'shared_workouts',
+          filter: `huddle_id=eq.${id}`,
+        },
+        () => {
+          void fetchCalendar();
+        }
+      )
+      .subscribe(status => {
+        if (status === 'CHANNEL_ERROR') {
+          console.error(
+            'Huddle calendar Realtime subscription failed.'
+          );
+        }
+      });
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [user, id, authLoading, fetchCalendar]);
+
+  // Index shared workouts by member and calendar date.
   const workoutsByMemberDate = useMemo(() => {
     const result: Record<string, string[]> = {};
 
@@ -214,30 +306,52 @@ export default function HuddleCalendarScreen() {
     return result;
   }, [workouts]);
 
+  // Index statuses so each member/date lookup is direct.
+  const statusesByMemberDate = useMemo(() => {
+    const result: Record<string, DayStatus> = {};
+
+    statuses.forEach(item => {
+      result[`${item.user_id}:${item.calendar_date}`] = item.status;
+    });
+
+    return result;
+  }, [statuses]);
+
+  // Past dates from account creation onward automatically become Skip.
+  // Automatic Skip is display-only and never creates database records.
   const getMemberDay = useCallback(
     (member: Member, date: string): MemberDay => {
       const sharedWorkouts =
         workoutsByMemberDate[`${member.user_id}:${date}`] ?? [];
 
-      const manualStatus = statuses.find(
-        item =>
-          item.user_id === member.user_id &&
-          item.calendar_date === date
+      const manualStatus =
+        statusesByMemberDate[`${member.user_id}:${date}`];
+
+      const accountCreatedDate = getAccountCreationDateKey(
+        member.account_created_at
       );
 
-      // A completed workout takes priority over a manual status.
+      const automaticallySkipped =
+        sharedWorkouts.length === 0 &&
+        !manualStatus &&
+        accountCreatedDate !== null &&
+        date >= accountCreatedDate &&
+        date < todayKey;
+
+      // Completed workouts take priority over manual and automatic statuses.
       const status: DayStatus | null =
         sharedWorkouts.length > 0
           ? 'workout'
-          : manualStatus?.status ?? null;
+          : manualStatus ?? (automaticallySkipped ? 'skip' : null);
 
       return {
         member,
         status,
         workouts: sharedWorkouts,
+        automaticallySkipped,
       };
     },
-    [statuses, workoutsByMemberDate]
+    [statusesByMemberDate, workoutsByMemberDate, todayKey]
   );
 
   const visibleMembers = useMemo(() => {
@@ -248,11 +362,13 @@ export default function HuddleCalendarScreen() {
     );
   }, [members, selectedMemberId]);
 
-  const selectedDayMembers = useMemo(() => {
-    return visibleMembers.map(member =>
-      getMemberDay(member, selectedDate)
-    );
-  }, [visibleMembers, selectedDate, getMemberDay]);
+  const selectedDayMembers = useMemo(
+    () =>
+      visibleMembers.map(member =>
+        getMemberDay(member, selectedDate)
+      ),
+    [visibleMembers, selectedDate, getMemberDay]
+  );
 
   const calendarCells = useMemo(() => {
     const year = displayMonth.getFullYear();
@@ -266,6 +382,30 @@ export default function HuddleCalendarScreen() {
       ...Array.from({ length: daysInMonth }, (_, index) => index + 1),
     ];
   }, [displayMonth]);
+
+  // Count each member's status independently for a calendar date.
+  const getDateSummary = useCallback(
+    (date: string): StatusSummary => {
+      const summary: StatusSummary = {
+        workout: 0,
+        rest: 0,
+        skip: 0,
+        total: 0,
+      };
+
+      visibleMembers.forEach(member => {
+        const status = getMemberDay(member, date).status;
+
+        if (!status) return;
+
+        summary[status] += 1;
+        summary.total += 1;
+      });
+
+      return summary;
+    },
+    [visibleMembers, getMemberDay]
+  );
 
   const changeMonth = (amount: number) => {
     setDisplayMonth(current =>
@@ -287,8 +427,6 @@ export default function HuddleCalendarScreen() {
     year: 'numeric',
   });
 
-  const todayKey = formatDateKey(new Date());
-
   const selectedDateLabel = parseDateKey(selectedDate).toLocaleDateString(
     'en-US',
     {
@@ -298,6 +436,26 @@ export default function HuddleCalendarScreen() {
       year: 'numeric',
     }
   );
+
+  const isEveryone = selectedMemberId === 'all';
+
+  const selectedSummary = useMemo(() => {
+    const summary: StatusSummary = {
+      workout: 0,
+      rest: 0,
+      skip: 0,
+      total: 0,
+    };
+
+    selectedDayMembers.forEach(item => {
+      if (!item.status) return;
+
+      summary[item.status] += 1;
+      summary.total += 1;
+    });
+
+    return summary;
+  }, [selectedDayMembers]);
 
   if (authLoading || loading) {
     return (
@@ -338,6 +496,7 @@ export default function HuddleCalendarScreen() {
           </Text>
         </View>
 
+        {/* MEMBER FILTERS */}
         <View style={styles.sectionHeader}>
           <Text style={styles.sectionTitle}>MEMBERS</Text>
 
@@ -358,14 +517,14 @@ export default function HuddleCalendarScreen() {
           <Pressable
             style={[
               styles.filterChip,
-              selectedMemberId === 'all' && styles.filterChipActive,
+              isEveryone && styles.filterChipActive,
             ]}
             onPress={() => setSelectedMemberId('all')}
           >
             <Text
               style={[
                 styles.filterText,
-                selectedMemberId === 'all' && styles.filterTextActive,
+                isEveryone && styles.filterTextActive,
               ]}
             >
               EVERYONE
@@ -399,6 +558,7 @@ export default function HuddleCalendarScreen() {
           })}
         </ScrollView>
 
+        {/* CALENDAR */}
         <View style={styles.calendarCard}>
           <Text style={styles.cardLabel}>MONTHLY ACTIVITY</Text>
 
@@ -461,17 +621,12 @@ export default function HuddleCalendarScreen() {
 
               const selected = selectedDate === date;
               const isToday = todayKey === date;
+              const summary = getDateSummary(date);
 
-              const dayStatuses = visibleMembers.map(member =>
-                getMemberDay(member, date).status
-              );
-
-              const uniqueStatuses = [
-                ...new Set(dayStatuses.filter(Boolean)),
-              ] as DayStatus[];
-
-              const singleStatus =
-                uniqueStatuses.length === 1 ? uniqueStatuses[0] : null;
+              // Individual mode uses that member's effective status.
+              const individualStatus = !isEveryone && visibleMembers[0]
+                ? getMemberDay(visibleMembers[0], date).status
+                : null;
 
               return (
                 <View key={date} style={styles.calendarCell}>
@@ -479,18 +634,25 @@ export default function HuddleCalendarScreen() {
                     onPress={() => setSelectedDate(date)}
                     style={({ pressed }) => [
                       styles.dayCircle,
-                      singleStatus === 'workout' && styles.workoutDay,
-                      singleStatus === 'rest' && styles.restDay,
-                      singleStatus === 'skip' && styles.skipDay,
-                      selected && styles.daySelected,
+                      isEveryone
+                        ? styles.everyoneDay
+                        : individualStatus === 'workout'
+                          ? styles.workoutDay
+                          : individualStatus === 'rest'
+                            ? styles.restDay
+                            : individualStatus === 'skip'
+                              ? styles.skipDay
+                              : styles.emptyDay,
                       isToday && styles.today,
+                      selected && styles.daySelected,
                       pressed && styles.dayPressed,
                     ]}
                   >
                     <Text
                       style={[
                         styles.dayNumber,
-                        (selected || singleStatus === 'workout') &&
+                        !isEveryone &&
+                          individualStatus === 'workout' &&
                           styles.dayNumberLight,
                       ]}
                     >
@@ -498,46 +660,62 @@ export default function HuddleCalendarScreen() {
                     </Text>
                   </Pressable>
 
-                  <View style={styles.dayMarkers}>
-                    {uniqueStatuses.length > 1 &&
-                      uniqueStatuses.map(status => (
-                        <View
-                          key={status}
-                          style={[
-                            styles.dayMarker,
-                            { backgroundColor: getStatusColor(status) },
-                          ]}
-                        />
-                      ))}
-                  </View>
+                  {/* EVERYONE: segmented distribution bar */}
+                  {isEveryone && summary.total > 0 && (
+                    <View style={styles.distributionBar}>
+                      {STATUS_ORDER.map(status => {
+                        const count = summary[status];
+
+                        if (count === 0) return null;
+
+                        return (
+                          <View
+                            key={status}
+                            style={[
+                              styles.distributionSegment,
+                              {
+                                backgroundColor: getStatusColor(status),
+                                flex: count,
+                              },
+                            ]}
+                          />
+                        );
+                      })}
+                    </View>
+                  )}
+
+                  {/* INDIVIDUAL: small status indicator */}
+                  {!isEveryone && individualStatus && (
+                    <View
+                      style={[
+                        styles.individualMarker,
+                        {
+                          backgroundColor:
+                            getStatusColor(individualStatus),
+                        },
+                      ]}
+                    />
+                  )}
                 </View>
               );
             })}
           </View>
 
+          {/* LEGEND */}
           <View style={styles.legend}>
             <View style={styles.legendItem}>
-              <View
-                style={[styles.legendDot, { backgroundColor: RED }]}
-              />
+              <View style={[styles.legendDot, { backgroundColor: RED }]} />
               <Text style={styles.legendText}>Workout</Text>
             </View>
 
             <View style={styles.legendItem}>
-              <View
-                style={[
-                  styles.legendDot,
-                  { backgroundColor: '#444444' },
-                ]}
-              />
-              <Text style={styles.legendText}>Rest day</Text>
+              <View style={[styles.legendDot, { backgroundColor: REST }]} />
+              <Text style={styles.legendText}>Rest</Text>
             </View>
 
             <View style={styles.legendItem}>
-              <View
-                style={[styles.legendDot, { backgroundColor: GOLD }]}
-              />
-              <Text style={styles.legendText}>Skip day</Text>
+              <View style={[styles.legendDot, { backgroundColor: GOLD }]} />
+              <Text style={styles.legendText}>Skip</Text>
             </View>
 
             <View style={styles.legendItem}>
@@ -547,12 +725,15 @@ export default function HuddleCalendarScreen() {
           </View>
 
           <Text style={styles.calendarHint}>
-            Tap a date to view its activity.
+            {isEveryone
+              ? 'Each bar shows the proportion of member statuses for that date.'
+              : 'Dates from the member’s account creation date onward automatically show Skip when no workout or manual status was recorded. Earlier dates remain unmarked.'}
           </Text>
         </View>
 
+        {/* DAILY OVERVIEW */}
         <View style={styles.detailsHeader}>
-          <View>
+          <View style={styles.detailsTitleContainer}>
             <Text style={styles.sectionTitle}>DAILY OVERVIEW</Text>
             <Text style={styles.selectedDate}>{selectedDateLabel}</Text>
           </View>
@@ -562,6 +743,35 @@ export default function HuddleCalendarScreen() {
             {selectedDayMembers.length === 1 ? 'MEMBER' : 'MEMBERS'}
           </Text>
         </View>
+
+        {/* STATUS TOTALS */}
+        {isEveryone && selectedSummary.total > 0 && (
+          <View style={styles.summaryCard}>
+            <Text style={styles.summaryHeading}>HUDDLE STATUS SUMMARY</Text>
+
+            <View style={styles.summaryStats}>
+              {STATUS_ORDER.map(status => (
+                <View key={status} style={styles.summaryStat}>
+                  <Text
+                    style={[
+                      styles.summaryNumber,
+                      { color: getStatusColor(status) },
+                    ]}
+                  >
+                    {selectedSummary[status]}
+                  </Text>
+                  <Text style={styles.summaryLabel}>
+                    {status === 'workout'
+                      ? 'WORKOUT'
+                      : status === 'rest'
+                        ? 'REST'
+                        : 'SKIP'}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          </View>
+        )}
 
         {selectedDayMembers.length === 0 ? (
           <View style={styles.emptyCard}>
@@ -596,18 +806,31 @@ export default function HuddleCalendarScreen() {
                     </View>
                   </View>
 
-                  <Text
+                  <View
                     style={[
-                      styles.statusLabel,
-                      { color: getStatusColor(item.status) },
+                      styles.statusPill,
+                      {
+                        borderColor: getStatusColor(item.status),
+                      },
                     ]}
                   >
-                    {getStatusLabel(item.status)}
-                  </Text>
+                    <Text
+                      style={[
+                        styles.statusLabel,
+                        { color: getStatusColor(item.status) },
+                      ]}
+                    >
+                      {getStatusLabel(item.status)}
+                    </Text>
+                  </View>
                 </View>
 
                 {item.workouts.length > 0 && (
                   <View style={styles.workoutDetails}>
+                    <Text style={styles.workoutSectionLabel}>
+                      COMPLETED WORKOUTS
+                    </Text>
+
                     {item.workouts.map((name, index) => (
                       <Text
                         key={`${item.member.user_id}-${index}`}
@@ -619,11 +842,25 @@ export default function HuddleCalendarScreen() {
                   </View>
                 )}
 
+                {item.automaticallySkipped && (
+                  <Text style={styles.noStatusText}>
+                    No status was recorded, so this day was automatically marked as a skip day.
+                  </Text>
+                )}
+
                 {!item.status && (
                   <Text style={styles.noStatusText}>
                     No calendar status has been set for this date.
                   </Text>
                 )}
+
+                {item.status &&
+                  item.status !== 'workout' &&
+                  !item.automaticallySkipped && (
+                    <Text style={styles.statusDescription}>
+                      {getStatusDescription(item.status)}
+                    </Text>
+                  )}
               </View>
             ))}
           </View>
@@ -633,6 +870,8 @@ export default function HuddleCalendarScreen() {
           <Text style={styles.footerText}>
             Completed workouts are automatically shown from Shared Activity.
             Manual Workout, Rest, and Skip statuses are shown here as well.
+            Past dates from each member’s account creation date without a
+            recorded status are automatically displayed as Skip.
           </Text>
         </View>
       </ScrollView>
@@ -739,7 +978,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#293233',
     borderWidth: 1,
     borderColor: '#465051',
-    borderRadius: 5,
+    borderRadius: 8,
     padding: 20,
   },
   cardLabel: {
@@ -756,9 +995,9 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   monthTitle: {
-    color: '#AAB2B2',
+    color: '#F2F4F4',
     fontSize: 14,
-    fontWeight: '500',
+    fontWeight: '700',
     fontFamily: 'Roboto',
   },
   monthButton: {
@@ -813,10 +1052,11 @@ const styles = StyleSheet.create({
     borderRadius: 17,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: 'transparent',
+    borderWidth: 1,
+    borderColor: 'transparent',
   },
   dayNumber: {
-    color: '#FFFFFF',
+    color: '#F2F4F4',
     fontSize: 12,
     fontFamily: 'Roboto',
   },
@@ -824,44 +1064,57 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontWeight: 'bold',
   },
+  everyoneDay: {
+    backgroundColor: '#202829',
+  },
+  emptyDay: {
+    backgroundColor: 'transparent',
+  },
   workoutDay: {
     backgroundColor: RED,
   },
   restDay: {
-    backgroundColor: '#444444',
+    backgroundColor: REST,
   },
   skipDay: {
     backgroundColor: GOLD,
   },
   daySelected: {
-    backgroundColor: RED,
+    borderWidth: 2,
+    borderColor: '#FFFFFF',
   },
   today: {
     borderWidth: 1,
-    borderColor: '#FFFFFF',
+    borderColor: '#AAB2B2',
   },
   dayPressed: {
     opacity: 0.65,
     transform: [{ scale: 0.92 }],
   },
-  dayMarkers: {
-    height: 5,
+  distributionBar: {
+    width: 29,
+    height: 4,
     flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
-    gap: 3,
-    marginTop: 2,
+    overflow: 'hidden',
+    borderRadius: 3,
+    marginTop: 4,
+    gap: 1,
   },
-  dayMarker: {
-    width: 4,
+  distributionSegment: {
     height: 4,
     borderRadius: 2,
+  },
+  individualMarker: {
+    width: 5,
+    height: 5,
+    borderRadius: 3,
+    marginTop: 3,
   },
   legend: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 18,
-    marginTop: 18,
+    gap: 17,
+    marginTop: 20,
   },
   legendItem: {
     flexDirection: 'row',
@@ -869,27 +1122,28 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   legendDot: {
-    width: 10,
-    height: 10,
+    width: 9,
+    height: 9,
     borderRadius: 5,
   },
   todayLegendDot: {
-    width: 10,
-    height: 10,
+    width: 9,
+    height: 9,
     borderRadius: 5,
     borderWidth: 1,
     borderColor: '#FFFFFF',
   },
   legendText: {
     color: '#AAAAAA',
-    fontSize: 11,
+    fontSize: 10,
     fontFamily: 'Roboto',
   },
   calendarHint: {
     color: '#777F80',
-    fontSize: 10,
+    fontSize: 9,
+    lineHeight: 14,
     textAlign: 'center',
-    marginTop: 15,
+    marginTop: 16,
     fontFamily: 'Roboto',
   },
   detailsHeader: {
@@ -898,6 +1152,9 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginTop: 27,
     marginBottom: 13,
+  },
+  detailsTitleContainer: {
+    flex: 1,
   },
   selectedDate: {
     color: '#F2F4F4',
@@ -912,6 +1169,43 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     fontFamily: 'Roboto',
   },
+  summaryCard: {
+    backgroundColor: '#293233',
+    borderWidth: 1,
+    borderColor: '#465051',
+    borderRadius: 8,
+    padding: 15,
+    marginBottom: 12,
+  },
+  summaryHeading: {
+    color: MUTED,
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 1,
+    fontFamily: 'Roboto',
+  },
+  summaryStats: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginTop: 14,
+  },
+  summaryStat: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  summaryNumber: {
+    fontSize: 22,
+    fontWeight: '800',
+    fontFamily: 'Roboto',
+  },
+  summaryLabel: {
+    color: MUTED,
+    fontSize: 8,
+    fontWeight: '700',
+    letterSpacing: 0.6,
+    marginTop: 4,
+    fontFamily: 'Roboto',
+  },
   memberDayList: {
     gap: 10,
   },
@@ -919,8 +1213,8 @@ const styles = StyleSheet.create({
     backgroundColor: '#293233',
     borderWidth: 1,
     borderColor: '#465051',
-    borderRadius: 5,
-    padding: 13,
+    borderRadius: 8,
+    padding: 14,
   },
   memberDayTop: {
     flexDirection: 'row',
@@ -934,9 +1228,9 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   statusIndicator: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
+    width: 9,
+    height: 9,
+    borderRadius: 5,
     marginRight: 10,
   },
   memberNameContainer: {
@@ -955,8 +1249,14 @@ const styles = StyleSheet.create({
     letterSpacing: 0.7,
     fontFamily: 'Roboto',
   },
+  statusPill: {
+    borderWidth: 1,
+    borderRadius: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+  },
   statusLabel: {
-    fontSize: 9,
+    fontSize: 8,
     fontWeight: '800',
     letterSpacing: 0.5,
     fontFamily: 'Roboto',
@@ -966,7 +1266,15 @@ const styles = StyleSheet.create({
     borderTopColor: '#465051',
     marginTop: 12,
     paddingTop: 10,
-    gap: 5,
+    gap: 6,
+  },
+  workoutSectionLabel: {
+    color: MUTED,
+    fontSize: 8,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+    marginBottom: 2,
+    fontFamily: 'Roboto',
   },
   workoutName: {
     color: '#DDE2E2',
@@ -980,11 +1288,17 @@ const styles = StyleSheet.create({
     marginTop: 10,
     fontFamily: 'Roboto',
   },
+  statusDescription: {
+    color: MUTED,
+    fontSize: 9,
+    marginTop: 10,
+    fontFamily: 'Roboto',
+  },
   emptyCard: {
     backgroundColor: '#293233',
     borderWidth: 1,
     borderColor: '#465051',
-    borderRadius: 5,
+    borderRadius: 8,
     padding: 20,
   },
   emptyTitle: {

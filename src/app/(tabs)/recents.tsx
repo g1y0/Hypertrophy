@@ -59,7 +59,8 @@ export default function RecentsScreen() {
     );
 
     const totalVolume = completedSets.reduce(
-      (total, set) => total + set.weight * set.reps,
+      (total, set) =>
+        total + (set.isBodyweight ? 0 : set.weight * set.reps),
       0
     );
 
@@ -260,9 +261,16 @@ export default function RecentsScreen() {
                               SET {setIndex + 1}
                             </Text>
 
-                            <Text style={styles.setValue}>
-                              {formatWeight(set.weight)} {weightUnit.toUpperCase()}
-                            </Text>
+                            {set.isBodyweight ? (
+                              <Text style={styles.setValue}>
+                                BW
+                              </Text>
+                            ) : (
+                              <Text style={styles.setValue}>
+                                {formatWeight(set.weight)}{' '}
+                                {weightUnit.toUpperCase()}
+                              </Text>
+                            )}
 
                             <Text style={styles.setSeparator}>×</Text>
 
@@ -270,7 +278,12 @@ export default function RecentsScreen() {
                               {set.reps} REPS
                             </Text>
 
-                            <Text style={[styles.setStatus, styles.setCompleted]}>
+                            <Text
+                              style={[
+                                styles.setStatus,
+                                styles.setCompleted,
+                              ]}
+                            >
                               DONE
                             </Text>
                           </View>

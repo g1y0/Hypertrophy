@@ -1,6 +1,5 @@
-
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -41,7 +40,6 @@ const MUSCLE_GROUPS = [
 ] as const;
 
 const EXERCISE_DATABASE: LibraryExercise[] = [
-  // Chest
   { name: 'Bench Press', muscleGroup: 'Chest' },
   { name: 'Incline Bench Press', muscleGroup: 'Chest' },
   { name: 'Decline Bench Press', muscleGroup: 'Chest' },
@@ -51,8 +49,6 @@ const EXERCISE_DATABASE: LibraryExercise[] = [
   { name: 'Cable Crossover', muscleGroup: 'Chest' },
   { name: 'Push-Up', muscleGroup: 'Chest' },
   { name: 'Chest Press Machine', muscleGroup: 'Chest' },
-
-  // Back
   { name: 'Pull-Up', muscleGroup: 'Back' },
   { name: 'Chin-Up', muscleGroup: 'Back' },
   { name: 'Lat Pulldown', muscleGroup: 'Back' },
@@ -63,8 +59,6 @@ const EXERCISE_DATABASE: LibraryExercise[] = [
   { name: 'Chest-Supported Row', muscleGroup: 'Back' },
   { name: 'Straight-Arm Pulldown', muscleGroup: 'Back' },
   { name: 'Deadlift', muscleGroup: 'Back' },
-
-  // Shoulders
   { name: 'Overhead Press', muscleGroup: 'Shoulders' },
   { name: 'Dumbbell Shoulder Press', muscleGroup: 'Shoulders' },
   { name: 'Arnold Press', muscleGroup: 'Shoulders' },
@@ -73,8 +67,6 @@ const EXERCISE_DATABASE: LibraryExercise[] = [
   { name: 'Reverse Fly', muscleGroup: 'Shoulders' },
   { name: 'Face Pull', muscleGroup: 'Shoulders' },
   { name: 'Machine Shoulder Press', muscleGroup: 'Shoulders' },
-
-  // Biceps
   { name: 'Barbell Curl', muscleGroup: 'Biceps' },
   { name: 'Dumbbell Curl', muscleGroup: 'Biceps' },
   { name: 'Hammer Curl', muscleGroup: 'Biceps' },
@@ -82,16 +74,12 @@ const EXERCISE_DATABASE: LibraryExercise[] = [
   { name: 'Incline Dumbbell Curl', muscleGroup: 'Biceps' },
   { name: 'Cable Curl', muscleGroup: 'Biceps' },
   { name: 'Concentration Curl', muscleGroup: 'Biceps' },
-
-  // Triceps
   { name: 'Triceps Pushdown', muscleGroup: 'Triceps' },
   { name: 'Overhead Triceps Extension', muscleGroup: 'Triceps' },
   { name: 'Skull Crusher', muscleGroup: 'Triceps' },
   { name: 'Close-Grip Bench Press', muscleGroup: 'Triceps' },
   { name: 'Triceps Kickback', muscleGroup: 'Triceps' },
   { name: 'Rope Pushdown', muscleGroup: 'Triceps' },
-
-  // Legs
   { name: 'Barbell Squat', muscleGroup: 'Legs' },
   { name: 'Front Squat', muscleGroup: 'Legs' },
   { name: 'Leg Press', muscleGroup: 'Legs' },
@@ -103,8 +91,6 @@ const EXERCISE_DATABASE: LibraryExercise[] = [
   { name: 'Hip Thrust', muscleGroup: 'Legs' },
   { name: 'Standing Calf Raise', muscleGroup: 'Legs' },
   { name: 'Seated Calf Raise', muscleGroup: 'Legs' },
-
-  // Core
   { name: 'Crunch', muscleGroup: 'Core' },
   { name: 'Cable Crunch', muscleGroup: 'Core' },
   { name: 'Plank', muscleGroup: 'Core' },
@@ -136,11 +122,9 @@ export default function RoutineDetailsScreen() {
   const [exercises, setExercises] = useState<Exercise[]>(
     routine?.exercises.map(exercise => ({ ...exercise })) ?? []
   );
-
   const [exerciseName, setExerciseName] = useState('');
   const [sets, setSets] = useState('3');
   const [reps, setReps] = useState('10');
-
   const [libraryVisible, setLibraryVisible] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedGroup, setSelectedGroup] = useState('All');
@@ -160,45 +144,47 @@ export default function RoutineDetailsScreen() {
     }
   }, [routine?.id]);
 
+  const allExercises: LibraryExercise[] = useMemo(
+    () => [
+      ...EXERCISE_DATABASE,
+      ...customExercises
+        .filter(
+          name =>
+            !EXERCISE_DATABASE.some(
+              exercise =>
+                normalizeExerciseName(exercise.name) ===
+                normalizeExerciseName(name)
+            )
+        )
+        .map(name => ({ name, muscleGroup: 'Custom' as const })),
+    ],
+    [customExercises]
+  );
+
+  const filteredExercises = allExercises.filter(exercise => {
+    const matchesGroup =
+      selectedGroup === 'All' || exercise.muscleGroup === selectedGroup;
+    const matchesSearch = exercise.name
+      .toLowerCase()
+      .includes(searchQuery.trim().toLowerCase());
+    return matchesGroup && matchesSearch;
+  });
+
+  const totalSets = exercises.reduce(
+    (total, exercise) => total + (Number(exercise.targetSets) || 0),
+    0
+  );
+
   if (!routine) {
     return (
-      <View style={styles.container}>
-        <Text style={styles.title}>Routine not found</Text>
+      <View style={[styles.container, styles.notFound]}>
+        <Text style={styles.notFoundTitle}>Routine not found</Text>
         <Pressable onPress={() => router.back()}>
-          <Text style={styles.back}>GO BACK</Text>
+          <Text style={styles.backText}>GO BACK</Text>
         </Pressable>
       </View>
     );
   }
-
-  const allExercises: LibraryExercise[] = [
-    ...EXERCISE_DATABASE,
-    ...customExercises
-      .filter(
-        name =>
-          !EXERCISE_DATABASE.some(
-            exercise =>
-              normalizeExerciseName(exercise.name) ===
-              normalizeExerciseName(name)
-          )
-      )
-      .map(name => ({
-        name,
-        muscleGroup: 'Custom' as const,
-      })),
-  ];
-
-  const filteredExercises = allExercises.filter(exercise => {
-    const matchesGroup =
-      selectedGroup === 'All' ||
-      exercise.muscleGroup === selectedGroup;
-
-    const matchesSearch = exercise.name
-      .toLowerCase()
-      .includes(searchQuery.trim().toLowerCase());
-
-    return matchesGroup && matchesSearch;
-  });
 
   const selectLibraryExercise = (name: string) => {
     setExerciseName(name);
@@ -225,12 +211,12 @@ export default function RoutineDetailsScreen() {
   };
 
   const handleAddExercise = () => {
-    const name = exerciseName.trim();
+    const trimmedName = exerciseName.trim();
     const setCount = Number(sets);
     const repCount = reps.trim();
 
     if (
-      !name ||
+      !trimmedName ||
       !Number.isInteger(setCount) ||
       setCount < 1 ||
       !repCount
@@ -245,13 +231,12 @@ export default function RoutineDetailsScreen() {
 
     const newExercise: Exercise = {
       id: `${Date.now()}-${Math.random()}`,
-      name,
+      name: trimmedName,
       targetSets: setCount,
       targetReps: repCount,
     };
 
     setExercises(current => [...current, newExercise]);
-
     setExerciseName('');
     setSets('3');
     setReps('10');
@@ -262,31 +247,29 @@ export default function RoutineDetailsScreen() {
       EXERCISE_DATABASE.some(
         exercise =>
           normalizeExerciseName(exercise.name) ===
-          normalizeExerciseName(name)
+          normalizeExerciseName(trimmedName)
       ) ||
       customExercises.some(
         exercise =>
           normalizeExerciseName(exercise) ===
-          normalizeExerciseName(name)
+          normalizeExerciseName(trimmedName)
       );
 
     if (!alreadyInDatabase) {
       setNotification({
         title: 'ADD TO DATABASE?',
-        message: `Do you want to add "${name}" to your exercise database?`,
+        message: `Do you want to add "${trimmedName}" to your exercise database?`,
         buttonText: 'ADD TO DATABASE',
         secondaryButtonText: 'NO',
-        onConfirm: () => {
-          addCustomExerciseToDatabase(name);
-        },
+        onConfirm: () => addCustomExerciseToDatabase(trimmedName),
       });
     }
   };
 
   const handleSave = () => {
-    const name = routineName.trim();
+    const trimmedName = routineName.trim();
 
-    if (!name) {
+    if (!trimmedName) {
       setNotification({
         title: 'INVALID NAME',
         message: 'Please enter a routine name.',
@@ -306,8 +289,7 @@ export default function RoutineDetailsScreen() {
     if (invalidExercise) {
       setNotification({
         title: 'INVALID EXERCISE',
-        message:
-          'Check that every exercise has a name, valid sets, and reps.',
+        message: 'Check that every exercise has a name, valid sets, and reps.',
         buttonText: 'GOT IT',
       });
       return;
@@ -315,7 +297,7 @@ export default function RoutineDetailsScreen() {
 
     updateRoutine(
       routine.id,
-      name,
+      trimmedName,
       exercises.map(exercise => ({
         ...exercise,
         name: exercise.name.trim(),
@@ -333,149 +315,148 @@ export default function RoutineDetailsScreen() {
 
   return (
     <>
-      <ScrollView
-        style={styles.container}
-        contentContainerStyle={[
-          styles.content,
-          {
-            paddingTop: insets.top + 15,
-            paddingBottom: insets.bottom + 35,
-          },
-        ]}
-        keyboardShouldPersistTaps="handled"
-      >
-        <Pressable onPress={() => router.back()}>
-          <Text style={styles.back}>‹  BACK TO ROUTINES</Text>
-        </Pressable>
+      <View style={styles.container}>
+        <ScrollView
+          style={styles.scroll}
+          contentContainerStyle={[
+            styles.content,
+            {
+              paddingTop: insets.top + 10,
+              paddingBottom: insets.bottom + 112,
+            },
+          ]}
+          keyboardShouldPersistTaps="handled"
+        >
+          <View style={styles.topBar}>
+            <Pressable
+              hitSlop={10}
+              onPress={() => router.back()}
+              style={styles.backButton}
+            >
+              <Text style={styles.backText}>‹ BACK</Text>
+            </Pressable>
+            <Text style={styles.topLabel}>ROUTINE</Text>
+            <View style={styles.topSpacer} />
+          </View>
 
-        <View style={styles.header}>
-          <Text style={styles.eyebrow}>EDIT ROUTINE</Text>
-          <Text style={styles.title}>Routine Details</Text>
-          <Text style={styles.subtitle}>
-            Changes will only apply after saving.
-          </Text>
-        </View>
+          <View style={styles.header}>
+            <TextInput
+              value={routineName}
+              onChangeText={setRoutineName}
+              placeholder="Routine name"
+              placeholderTextColor="#929B9C"
+              maxLength={30}
+              style={styles.titleInput}
+              selectTextOnFocus
+            />
+            <Text style={styles.summary}>
+              {exercises.length} {exercises.length === 1 ? 'EXERCISE' : 'EXERCISES'}
+              {'  ·  '}
+              {totalSets} {totalSets === 1 ? 'SET' : 'SETS'}
+            </Text>
+          </View>
 
-        <Text style={styles.sectionTitle}>ROUTINE NAME</Text>
-        <TextInput
-          style={styles.input}
-          value={routineName}
-          onChangeText={setRoutineName}
-          placeholder="Routine name"
-          placeholderTextColor="#929B9C"
-        />
+          <View style={styles.sectionHeader}>
+            <Text style={styles.sectionTitle}>EXERCISES</Text>
+            <Text style={styles.sectionCount}>{exercises.length}</Text>
+          </View>
 
-        <Text style={styles.sectionTitle}>
-          EXERCISES ({exercises.length})
-        </Text>
+          {exercises.length === 0 ? (
+            <Text style={styles.emptyText}>No exercises in this routine yet.</Text>
+          ) : (
+            <View style={styles.exerciseList}>
+              {exercises.map((exercise, index) => (
+                <View key={exercise.id} style={styles.exerciseRow}>
+                  <View style={styles.exerciseIndex}>
+                    <Text style={styles.indexText}>
+                      {String(index + 1).padStart(2, '0')}
+                    </Text>
+                  </View>
 
-        {exercises.length === 0 ? (
-          <Text style={styles.empty}>No exercises added yet.</Text>
-        ) : (
-          exercises.map((exercise, index) => (
-            <View key={exercise.id} style={styles.exerciseCard}>
-              <View style={styles.exerciseTop}>
-                <View style={styles.exerciseNumber}>
-                  <Text style={styles.number}>{index + 1}</Text>
+                  <View style={styles.exerciseFields}>
+                    <TextInput
+                      value={exercise.name}
+                      onChangeText={value =>
+                        updateExercise(exercise.id, { name: value })
+                      }
+                      placeholder="Exercise name"
+                      placeholderTextColor="#929B9C"
+                      style={styles.exerciseNameInput}
+                      returnKeyType="done"
+                    />
+
+                    <View style={styles.targetsRow}>
+                      <View style={styles.targetField}>
+                        <Text style={styles.targetLabel}>SETS</Text>
+                        <TextInput
+                          style={styles.targetInput}
+                          keyboardType="number-pad"
+                          value={String(exercise.targetSets)}
+                          onChangeText={value =>
+                            updateExercise(exercise.id, {
+                              targetSets: value === '' ? 0 : Number(value),
+                            })
+                          }
+                        />
+                      </View>
+                      <View style={styles.targetDivider} />
+                      <View style={styles.targetField}>
+                        <Text style={styles.targetLabel}>REPS</Text>
+                        <TextInput
+                          style={styles.targetInput}
+                          value={exercise.targetReps}
+                          onChangeText={value =>
+                            updateExercise(exercise.id, {
+                              targetReps: value,
+                            })
+                          }
+                          placeholder="8-12"
+                          placeholderTextColor="#929B9C"
+                        />
+                      </View>
+                    </View>
+                  </View>
+
+                  <Pressable
+                    onPress={() => removeExercise(exercise.id)}
+                    hitSlop={10}
+                    style={styles.removeButton}
+                  >
+                    <Text style={styles.removeText}>×</Text>
+                  </Pressable>
                 </View>
-
-                <Pressable
-                  onPress={() => removeExercise(exercise.id)}
-                  hitSlop={8}
-                >
-                  <Text style={styles.removeText}>REMOVE</Text>
-                </Pressable>
-              </View>
-
-              <Text style={styles.label}>EXERCISE NAME</Text>
-              <TextInput
-                style={styles.input}
-                value={exercise.name}
-                onChangeText={value =>
-                  updateExercise(exercise.id, { name: value })
-                }
-                placeholder="Exercise name"
-                placeholderTextColor="#929B9C"
-              />
-
-              <View style={styles.row}>
-                <View style={styles.field}>
-                  <Text style={styles.label}>SETS</Text>
-                  <TextInput
-                    style={styles.input}
-                    keyboardType="number-pad"
-                    value={String(exercise.targetSets)}
-                    onChangeText={value =>
-                      updateExercise(exercise.id, {
-                        targetSets: value === '' ? 0 : Number(value),
-                      })
-                    }
-                  />
-                </View>
-
-                <View style={styles.field}>
-                  <Text style={styles.label}>REPS</Text>
-                  <TextInput
-                    style={styles.input}
-                    value={exercise.targetReps}
-                    onChangeText={value =>
-                      updateExercise(exercise.id, { targetReps: value })
-                    }
-                    placeholder="e.g. 8-12"
-                    placeholderTextColor="#929B9C"
-                  />
-                </View>
-              </View>
+              ))}
             </View>
-          ))
-        )}
-
-        <View style={styles.form}>
-          <Text style={styles.sectionTitle}>ADD EXERCISE</Text>
+          )}
 
           <Pressable
-            style={styles.libraryButton}
-            onPress={() => setLibraryVisible(current => !current)}
+            style={styles.addToggle}
+            onPress={() => setLibraryVisible(value => !value)}
           >
-            <View>
-              <Text style={styles.libraryButtonTitle}>
-                BROWSE EXERCISE LIBRARY
-              </Text>
-              <Text style={styles.libraryButtonSubtitle}>
-                Choose from {allExercises.length} exercises
-              </Text>
-            </View>
-
-            <Text style={styles.libraryButtonArrow}>
-              {libraryVisible ? '−' : '+'}
+            <Text style={styles.addToggleText}>
+              {libraryVisible ? '−  HIDE EXERCISE LIBRARY' : '+  ADD EXERCISE'}
             </Text>
           </Pressable>
 
           {libraryVisible && (
-            <View style={styles.library}>
-              <Text style={styles.label}>SEARCH EXERCISES</Text>
-
+            <View style={styles.addPanel}>
               <TextInput
-                style={styles.input}
+                style={styles.searchInput}
                 value={searchQuery}
                 onChangeText={setSearchQuery}
-                placeholder="Search exercises..."
+                placeholder="Search exercises"
                 placeholderTextColor="#929B9C"
                 autoCorrect={false}
               />
-
-              <Text style={styles.label}>MUSCLE GROUP</Text>
 
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
                 keyboardShouldPersistTaps="handled"
-                style={styles.categoryScroll}
-                contentContainerStyle={styles.categoryContent}
+                contentContainerStyle={styles.categoryList}
               >
                 {MUSCLE_GROUPS.map(group => {
                   const active = selectedGroup === group;
-
                   return (
                     <Pressable
                       key={group}
@@ -499,92 +480,89 @@ export default function RoutineDetailsScreen() {
               </ScrollView>
 
               <Text style={styles.resultCount}>
-                {filteredExercises.length} EXERCISES FOUND
+                {filteredExercises.length} EXERCISES
               </Text>
 
               {filteredExercises.length === 0 ? (
-                <Text style={styles.noResults}>
-                  No exercises found. Try another search.
-                </Text>
+                <Text style={styles.emptyText}>No matching exercises.</Text>
               ) : (
-                <ScrollView
-                  style={styles.exerciseList}
-                  nestedScrollEnabled
-                  keyboardShouldPersistTaps="handled"
-                  showsVerticalScrollIndicator
-                >
+                <View style={styles.libraryResults}>
                   {filteredExercises.map(exercise => (
                     <Pressable
                       key={exercise.name}
-                      style={styles.libraryItem}
+                      style={styles.libraryRow}
                       onPress={() => selectLibraryExercise(exercise.name)}
                     >
-                      <View style={styles.libraryItemText}>
-                        <Text style={styles.libraryExerciseName}>
-                          {exercise.name}
-                        </Text>
-                        <Text style={styles.libraryMuscleGroup}>
+                      <View style={styles.libraryRowText}>
+                        <Text style={styles.libraryName}>{exercise.name}</Text>
+                        <Text style={styles.libraryGroup}>
                           {exercise.muscleGroup.toUpperCase()}
                         </Text>
                       </View>
-
-                      <Text style={styles.selectText}>SELECT +</Text>
+                      <Text style={styles.selectText}>ADD +</Text>
                     </Pressable>
                   ))}
-                </ScrollView>
+                </View>
               )}
+
+              <View style={styles.customArea}>
+                <Text style={styles.customHeading}>CUSTOM EXERCISE</Text>
+                <TextInput
+                  style={styles.searchInput}
+                  value={exerciseName}
+                  onChangeText={setExerciseName}
+                  placeholder="Exercise name"
+                  placeholderTextColor="#929B9C"
+                />
+                <View style={styles.customTargets}>
+                  <View style={styles.customTargetField}>
+                    <Text style={styles.targetLabel}>SETS</Text>
+                    <TextInput
+                      style={styles.customTargetInput}
+                      keyboardType="number-pad"
+                      value={sets}
+                      onChangeText={setSets}
+                    />
+                  </View>
+                  <View style={styles.customTargetField}>
+                    <Text style={styles.targetLabel}>REPS</Text>
+                    <TextInput
+                      style={styles.customTargetInput}
+                      value={reps}
+                      onChangeText={setReps}
+                      placeholder="8-12"
+                      placeholderTextColor="#929B9C"
+                    />
+                  </View>
+                </View>
+                <Pressable
+                  style={styles.addCustomButton}
+                  onPress={handleAddExercise}
+                >
+                  <Text style={styles.addCustomText}>ADD CUSTOM EXERCISE</Text>
+                </Pressable>
+              </View>
             </View>
           )}
+        </ScrollView>
 
-          <View style={styles.customDivider}>
-            <Text style={styles.customDividerText}>
-              OR ADD CUSTOM EXERCISE
-            </Text>
-          </View>
-
-          <Text style={styles.label}>EXERCISE NAME</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="e.g. Bench Press"
-            placeholderTextColor="#929B9C"
-            value={exerciseName}
-            onChangeText={setExerciseName}
-          />
-
-          <View style={styles.row}>
-            <View style={styles.field}>
-              <Text style={styles.label}>SETS</Text>
-              <TextInput
-                style={styles.input}
-                keyboardType="number-pad"
-                value={sets}
-                onChangeText={setSets}
-              />
-            </View>
-
-            <View style={styles.field}>
-              <Text style={styles.label}>REPS</Text>
-              <TextInput
-                style={styles.input}
-                value={reps}
-                onChangeText={setReps}
-                placeholder="e.g. 8-12"
-                placeholderTextColor="#929B9C"
-              />
-            </View>
-          </View>
-
-          <Pressable style={styles.addButton} onPress={handleAddExercise}>
-            <Text style={styles.addButtonText}>ADD EXERCISE</Text>
+        <View
+          style={[
+            styles.footer,
+            { paddingBottom: Math.max(insets.bottom, 12) },
+          ]}
+        >
+          <Pressable
+            style={({ pressed }) => [
+              styles.saveButton,
+              pressed && styles.savePressed,
+            ]}
+            onPress={handleSave}
+          >
+            <Text style={styles.saveText}>SAVE CHANGES</Text>
           </Pressable>
         </View>
-
-        <Pressable style={styles.saveButton} onPress={handleSave}>
-          <Text style={styles.saveButtonText}>SAVE CHANGES</Text>
-        </Pressable>
-
-        <View style={{ height: 35 }} />
-      </ScrollView>
+      </View>
 
       <CustomAlert
         visible={notification !== null}
@@ -604,176 +582,204 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#202829',
   },
-  content: {
-    paddingHorizontal: 20,
-  },
-  back: {
-    color: '#EF4444',
-    fontSize: 11,
-    fontWeight: 'bold',
-    letterSpacing: 1,
-    fontFamily: 'Roboto',
-  },
-  header: {
-    marginTop: 30,
-    marginBottom: 25,
-  },
-  eyebrow: {
-    color: '#929B9C',
-    fontSize: 10,
-    letterSpacing: 2,
-    fontFamily: 'Roboto',
-  },
-  title: {
-    color: '#F2F4F4',
-    fontSize: 30,
-    marginTop: 10,
-    fontFamily: 'Roboto',
-  },
-  subtitle: {
-    color: '#929B9C',
-    fontSize: 13,
-    marginTop: 5,
-    fontFamily: 'Roboto',
-  },
-  sectionTitle: {
-    color: '#B7C0C0',
-    fontSize: 11,
-    fontWeight: 'bold',
-    letterSpacing: 2,
-    marginBottom: 14,
-    marginTop: 12,
-    fontFamily: 'Roboto',
-  },
-  empty: {
-    color: '#929B9C',
-    fontSize: 13,
-    marginBottom: 20,
-    fontFamily: 'Roboto',
-  },
-  exerciseCard: {
-    backgroundColor: '#293233',
-    borderWidth: 1,
-    borderColor: '#465051',
-    borderRadius: 5,
-    padding: 15,
-    marginBottom: 10,
-  },
-  exerciseTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    width: '100%',
-    marginBottom: 16,
-  },
-  exerciseNumber: {
-    width: 28,
-    height: 28,
-    backgroundColor: '#202829',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 10,
-    borderRadius: 5,
-  },
-  number: {
-    color: '#EF4444',
-    fontFamily: 'Roboto',
-  },
-  removeText: {
-    color: '#EF4444',
-    fontSize: 10,
-    fontWeight: 'bold',
-    letterSpacing: 1,
-    fontFamily: 'Roboto',
-  },
-  label: {
-    color: '#929B9C',
-    fontSize: 10,
-    letterSpacing: 1,
-    marginBottom: 8,
-    fontFamily: 'Roboto',
-  },
-  input: {
-    backgroundColor: '#202829',
-    borderWidth: 1,
-    borderColor: '#465051',
-    borderRadius: 5,
-    padding: 13,
-    color: '#F2F4F4',
-    fontSize: 14,
-    marginBottom: 16,
-    fontFamily: 'Roboto',
-  },
-  row: {
-    flexDirection: 'row',
-    gap: 12,
-  },
-  field: {
+  scroll: {
     flex: 1,
   },
-  form: {
-    marginTop: 18,
-    padding: 16,
-    backgroundColor: '#293233',
-    borderWidth: 1,
-    borderColor: '#465051',
-    borderRadius: 5,
+  content: {
+    paddingHorizontal: 22,
   },
-  libraryButton: {
-    backgroundColor: '#202829',
-    borderWidth: 1,
-    borderColor: '#EF4444',
-    borderRadius: 5,
-    padding: 14,
+  topBar: {
+    minHeight: 34,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 12,
   },
-  libraryButtonTitle: {
-    color: '#F2F4F4',
+  backButton: {
+    minWidth: 72,
+    paddingVertical: 5,
+  },
+  backText: {
+    color: '#EF4444',
     fontSize: 11,
     fontWeight: 'bold',
-    letterSpacing: 1,
+    letterSpacing: 0.8,
     fontFamily: 'Roboto',
   },
-  libraryButtonSubtitle: {
+  topLabel: {
+    color: '#929B9C',
+    fontSize: 10,
+    fontWeight: 'bold',
+    letterSpacing: 1.8,
+    fontFamily: 'Roboto',
+  },
+  topSpacer: {
+    width: 72,
+  },
+  header: {
+    marginTop: 34,
+    marginBottom: 28,
+  },
+  titleInput: {
+    color: '#F2F4F4',
+    fontSize: 31,
+    fontWeight: '400',
+    padding: 0,
+    fontFamily: 'Roboto',
+  },
+  summary: {
     color: '#929B9C',
     fontSize: 11,
-    marginTop: 5,
+    letterSpacing: 1,
+    marginTop: 12,
+    fontWeight: 'bold',
     fontFamily: 'Roboto',
   },
-  libraryButtonArrow: {
-    color: '#EF4444',
-    fontSize: 24,
-    fontFamily: 'Roboto',
-  },
-  library: {
-    backgroundColor: '#202829',
-    borderWidth: 1,
-    borderColor: '#465051',
-    borderRadius: 5,
-    padding: 12,
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     marginBottom: 8,
   },
-  categoryScroll: {
-    marginBottom: 14,
+  sectionTitle: {
+    color: '#929B9C',
+    fontSize: 10,
+    fontWeight: 'bold',
+    letterSpacing: 1.6,
+    fontFamily: 'Roboto',
   },
-  categoryContent: {
-    gap: 7,
-    paddingRight: 5,
+  sectionCount: {
+    color: '#929B9C',
+    fontSize: 10,
+    fontFamily: 'Roboto',
   },
-  categoryChip: {
-    paddingVertical: 9,
-    paddingHorizontal: 12,
+  emptyText: {
+    color: '#929B9C',
+    fontSize: 13,
+    paddingVertical: 18,
+    fontFamily: 'Roboto',
+  },
+  exerciseList: {
+    borderTopWidth: 1,
+    borderTopColor: '#394344',
+  },
+  exerciseRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    paddingVertical: 15,
+    borderBottomWidth: 1,
+    borderBottomColor: '#394344',
+    gap: 12,
+  },
+  exerciseIndex: {
+    width: 30,
+    height: 30,
     borderRadius: 4,
     backgroundColor: '#293233',
-    borderWidth: 1,
-    borderColor: '#465051',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 2,
+  },
+  indexText: {
+    color: '#EF4444',
+    fontSize: 10,
+    fontWeight: 'bold',
+    fontFamily: 'Roboto',
+  },
+  exerciseFields: {
+    flex: 1,
+    minWidth: 0,
+  },
+  exerciseNameInput: {
+    color: '#F2F4F4',
+    fontSize: 15,
+    fontWeight: 'bold',
+    padding: 0,
+    minHeight: 25,
+    fontFamily: 'Roboto',
+  },
+  targetsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 10,
+    gap: 15,
+  },
+  targetField: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  targetLabel: {
+    color: '#929B9C',
+    fontSize: 9,
+    letterSpacing: 1,
+    fontWeight: 'bold',
+    fontFamily: 'Roboto',
+  },
+  targetInput: {
+    minWidth: 40,
+    color: '#D5DADA',
+    fontSize: 12,
+    paddingVertical: 3,
+    paddingHorizontal: 6,
+    backgroundColor: '#293233',
+    borderRadius: 3,
+    textAlign: 'center',
+    fontFamily: 'Roboto',
+  },
+  targetDivider: {
+    width: 1,
+    height: 15,
+    backgroundColor: '#465051',
+  },
+  removeButton: {
+    width: 28,
+    height: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  removeText: {
+    color: '#929B9C',
+    fontSize: 23,
+    lineHeight: 25,
+    fontWeight: '300',
+  },
+  addToggle: {
+    paddingVertical: 18,
+    borderBottomWidth: 1,
+    borderBottomColor: '#394344',
+  },
+  addToggleText: {
+    color: '#EF4444',
+    fontSize: 11,
+    fontWeight: 'bold',
+    letterSpacing: 0.8,
+    fontFamily: 'Roboto',
+  },
+  addPanel: {
+    paddingTop: 16,
+  },
+  searchInput: {
+    color: '#F2F4F4',
+    backgroundColor: '#293233',
+    borderRadius: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    fontSize: 13,
+    marginBottom: 12,
+    fontFamily: 'Roboto',
+  },
+  categoryList: {
+    gap: 7,
+    paddingBottom: 12,
+  },
+  categoryChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    borderRadius: 4,
+    backgroundColor: '#293233',
   },
   categoryChipActive: {
     backgroundColor: '#EF4444',
-    borderColor: '#EF4444',
   },
   categoryText: {
     color: '#B7C0C0',
@@ -788,42 +794,35 @@ const styles = StyleSheet.create({
     color: '#929B9C',
     fontSize: 9,
     letterSpacing: 1,
-    marginBottom: 8,
+    marginTop: 3,
+    marginBottom: 5,
     fontFamily: 'Roboto',
   },
-  noResults: {
-    color: '#929B9C',
-    fontSize: 12,
-    paddingVertical: 15,
-    fontFamily: 'Roboto',
+  libraryResults: {
+    maxHeight: 260,
   },
-  exerciseList: {
-    maxHeight: 240,
-    flexGrow: 0,
-  },
-  libraryItem: {
-    minHeight: 55,
-    borderTopWidth: 1,
-    borderTopColor: '#303839',
+  libraryRow: {
+    minHeight: 49,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 10,
-    gap: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#303839',
+    gap: 10,
   },
-  libraryItemText: {
+  libraryRowText: {
     flex: 1,
   },
-  libraryExerciseName: {
+  libraryName: {
     color: '#F2F4F4',
     fontSize: 13,
     fontFamily: 'Roboto',
   },
-  libraryMuscleGroup: {
+  libraryGroup: {
     color: '#929B9C',
     fontSize: 9,
-    letterSpacing: 1,
-    marginTop: 4,
+    letterSpacing: 0.8,
+    marginTop: 3,
     fontFamily: 'Roboto',
   },
   selectText: {
@@ -832,45 +831,84 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     fontFamily: 'Roboto',
   },
-  customDivider: {
+  customArea: {
     borderTopWidth: 1,
     borderTopColor: '#465051',
-    marginTop: 10,
-    marginBottom: 16,
-    paddingTop: 14,
+    marginTop: 16,
+    paddingTop: 15,
   },
-  customDividerText: {
+  customHeading: {
     color: '#929B9C',
     fontSize: 9,
-    letterSpacing: 1,
-    fontFamily: 'Roboto',
-  },
-  addButton: {
-    backgroundColor: '#465051',
-    padding: 15,
-    alignItems: 'center',
-    borderRadius: 5,
-    marginTop: 2,
-  },
-  addButtonText: {
-    color: '#F2F4F4',
-    fontSize: 11,
     fontWeight: 'bold',
-    letterSpacing: 1,
+    letterSpacing: 1.3,
+    marginBottom: 12,
     fontFamily: 'Roboto',
+  },
+  customTargets: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  customTargetField: {
+    flex: 1,
+  },
+  customTargetInput: {
+    color: '#F2F4F4',
+    backgroundColor: '#293233',
+    borderRadius: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 13,
+    marginTop: 7,
+    fontFamily: 'Roboto',
+  },
+  addCustomButton: {
+    backgroundColor: '#293233',
+    borderRadius: 4,
+    alignItems: 'center',
+    paddingVertical: 13,
+    marginTop: 12,
+  },
+  addCustomText: {
+    color: '#F2F4F4',
+    fontSize: 10,
+    fontWeight: 'bold',
+    letterSpacing: 0.8,
+    fontFamily: 'Roboto',
+  },
+  footer: {
+    paddingHorizontal: 22,
+    paddingTop: 12,
+    backgroundColor: '#202829',
+    borderTopWidth: 1,
+    borderTopColor: '#303839',
   },
   saveButton: {
+    minHeight: 54,
     backgroundColor: '#EF4444',
-    padding: 17,
+    borderRadius: 4,
     alignItems: 'center',
-    borderRadius: 5,
-    marginTop: 20,
+    justifyContent: 'center',
   },
-  saveButtonText: {
+  savePressed: {
+    opacity: 0.8,
+    transform: [{ scale: 0.99 }],
+  },
+  saveText: {
     color: '#FFFFFF',
     fontSize: 12,
     fontWeight: 'bold',
-    letterSpacing: 1,
+    letterSpacing: 1.2,
+    fontFamily: 'Roboto',
+  },
+  notFound: {
+    justifyContent: 'center',
+    paddingHorizontal: 22,
+    gap: 18,
+  },
+  notFoundTitle: {
+    color: '#F2F4F4',
+    fontSize: 22,
     fontFamily: 'Roboto',
   },
 });

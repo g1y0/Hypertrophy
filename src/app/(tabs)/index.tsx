@@ -1,10 +1,10 @@
 
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Image } from 'expo-image';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Image,
   Modal,
   Pressable,
   ScrollView,
@@ -78,7 +78,12 @@ export default function HomeScreen() {
 
   const today = new Date();
   const todayKey = getDateKey(today);
-  const todayStatus = dayStatuses?.[todayKey] ?? null;
+
+  // Automatic Skip only begins on or after account creation.
+  // If the account creation date is unavailable, automatic Skip is disabled.
+  const accountCreatedDate = user?.created_at
+    ? getDateKey(new Date(user.created_at))
+    : null;
 
   const currentYear = visibleMonth.getFullYear();
   const currentMonth = visibleMonth.getMonth();
@@ -106,8 +111,22 @@ export default function HomeScreen() {
       )
     : null;
 
+  // This is the manually saved status, not the automatic Skip status.
   const selectedStatus = selectedDate
     ? dayStatuses?.[selectedDate] ?? null
+    : null;
+
+  // Completed workouts take priority, followed by manual statuses.
+  // Automatic Skip only applies to eligible past dates.
+  const selectedDisplayStatus = selectedDate
+    ? selectedWorkout || completedDates.includes(selectedDate)
+      ? 'workout'
+      : selectedStatus ??
+        (accountCreatedDate &&
+        selectedDate >= accountCreatedDate &&
+        selectedDate < todayKey
+          ? 'skip'
+          : null)
     : null;
 
   const selectedDateLabel = selectedDate
@@ -148,6 +167,8 @@ export default function HomeScreen() {
   const handleTodayStatus = (
     status: 'workout' | 'rest' | 'skip'
   ) => {
+    const todayStatus = dayStatuses?.[todayKey] ?? null;
+
     if (todayStatus === status) {
       clearDayStatus(todayKey);
     } else {
@@ -303,9 +324,11 @@ export default function HomeScreen() {
             {avatarUrl ? (
               <Image
                 key={avatarUrl}
-                source={{ uri: avatarUrl, cache: 'reload' }}
+                source={{ uri: avatarUrl }}
                 style={styles.profileImage}
-                resizeMode="cover"
+                contentFit="cover"
+                cachePolicy="memory-disk"
+                transition={150}
               />
             ) : (
               <Ionicons
@@ -408,7 +431,8 @@ export default function HomeScreen() {
               <Pressable
                 style={({ pressed }) => [
                   styles.statusButton,
-                  todayStatus === 'workout' && styles.workoutSelected,
+                  dayStatuses?.[todayKey] === 'workout' &&
+                    styles.workoutSelected,
                   pressed && styles.pressed,
                 ]}
                 onPress={() => handleTodayStatus('workout')}
@@ -420,7 +444,7 @@ export default function HomeScreen() {
               <Pressable
                 style={({ pressed }) => [
                   styles.statusButton,
-                  todayStatus === 'rest' && styles.restSelected,
+                  dayStatuses?.[todayKey] === 'rest' && styles.restSelected,
                   pressed && styles.pressed,
                 ]}
                 onPress={() => handleTodayStatus('rest')}
@@ -432,7 +456,7 @@ export default function HomeScreen() {
               <Pressable
                 style={({ pressed }) => [
                   styles.statusButton,
-                  todayStatus === 'skip' && styles.skipSelected,
+                  dayStatuses?.[todayKey] === 'skip' && styles.skipSelected,
                   pressed && styles.pressed,
                 ]}
                 onPress={() => handleTodayStatus('skip')}
@@ -446,7 +470,7 @@ export default function HomeScreen() {
               </Pressable>
             </View>
 
-            {todayStatus && (
+            {dayStatuses?.[todayKey] && (
               <>
                 <Pressable
                   style={styles.clearStatusButton}
@@ -459,9 +483,9 @@ export default function HomeScreen() {
 
                 <Text style={styles.statusConfirmation}>
                   Today is marked as a{' '}
-                  {todayStatus === 'workout'
+                  {dayStatuses[todayKey] === 'workout'
                     ? 'workout day'
-                    : todayStatus === 'rest'
+                    : dayStatuses[todayKey] === 'rest'
                       ? 'rest day'
                       : 'skip day'}.
                 </Text>
@@ -546,7 +570,18 @@ export default function HomeScreen() {
 
                 const isWorkout = completedDates.includes(key);
                 const isToday = key === todayKey;
-                const status = dayStatuses?.[key];
+
+                // Workout takes priority, followed by manual status.
+                // Automatic Skip applies only after account creation
+                // and strictly before today.
+                const status = isWorkout
+                  ? 'workout'
+                  : dayStatuses?.[key] ??
+                    (accountCreatedDate &&
+                    key >= accountCreatedDate &&
+                    key < todayKey
+                      ? 'skip'
+                      : null);
 
                 return (
                   <View key={key} style={styles.calendarCell}>
@@ -559,8 +594,6 @@ export default function HomeScreen() {
                         status === 'rest' && styles.restDay,
                         status === 'skip' && styles.skipDay,
 
-                        !status && isWorkout && styles.workoutDay,
-
                         isToday && styles.today,
                         pressed && styles.dayPressed,
                       ]}
@@ -568,9 +601,7 @@ export default function HomeScreen() {
                       <Text
                         style={[
                           styles.dayText,
-                          (status === 'workout' ||
-                            (!status && isWorkout)) &&
-                            styles.workoutDayText,
+                          status === 'workout' && styles.workoutDayText,
                         ]}
                       >
                         {day}
@@ -614,7 +645,9 @@ export default function HomeScreen() {
             </View>
 
             <Text style={styles.calendarHint}>
-              Tap a date to view its activity.
+              Past dates from your account creation date without a recorded
+              workout or status are automatically marked as Skip. Earlier
+              dates remain unmarked. Tap a date to view its activity.
             </Text>
           </View>
         </View>
@@ -706,13 +739,13 @@ export default function HomeScreen() {
                   </View>
                 ))}
               </ScrollView>
-            ) : selectedStatus ? (
+            ) : selectedDisplayStatus ? (
               <View style={styles.emptyActivity}>
                 <Ionicons
                   name={
-                    selectedStatus === 'workout'
+                    selectedDisplayStatus === 'workout'
                       ? 'barbell-outline'
-                      : selectedStatus === 'rest'
+                      : selectedDisplayStatus === 'rest'
                         ? 'moon-outline'
                         : 'remove-circle-outline'
                   }
@@ -721,20 +754,26 @@ export default function HomeScreen() {
                 />
 
                 <Text style={styles.emptyActivityTitle}>
-                  {selectedStatus === 'workout'
+                  {selectedDisplayStatus === 'workout'
                     ? 'Workout Day'
-                    : selectedStatus === 'rest'
+                    : selectedDisplayStatus === 'rest'
                       ? 'Rest Day'
                       : 'Skip Day'}
                 </Text>
 
                 <Text style={styles.emptyActivityText}>
-                  This date was manually marked as a{' '}
-                  {selectedStatus === 'workout'
-                    ? 'workout day'
-                    : selectedStatus === 'rest'
-                      ? 'rest day'
-                      : 'skip day'}.
+                  {selectedDisplayStatus === 'skip' && !selectedStatus
+                    ? 'No workout or day status was recorded. This date was automatically marked as a skip day.'
+                    : selectedDisplayStatus === 'workout' &&
+                        !selectedWorkout
+                      ? 'A completed workout is recorded for this date.'
+                      : `This date was marked as a ${
+                          selectedDisplayStatus === 'workout'
+                            ? 'workout day'
+                            : selectedDisplayStatus === 'rest'
+                              ? 'rest day'
+                              : 'skip day'
+                        }.`}
                 </Text>
               </View>
             ) : (
@@ -1184,6 +1223,7 @@ const styles = StyleSheet.create({
     fontSize: 10,
     textAlign: 'center',
     marginTop: 15,
+    lineHeight: 15,
     fontFamily: 'Roboto',
   },
 

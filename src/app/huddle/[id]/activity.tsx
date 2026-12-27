@@ -3,7 +3,6 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Image,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -11,6 +10,7 @@ import {
   View,
 } from 'react-native';
 
+import { Image } from 'expo-image';
 import { supabase } from '../../../../lib/supabase';
 import CustomAlert from '../../../components/CustomAlert';
 import { useAuth } from '../../../context/AuthContext';
@@ -338,6 +338,9 @@ export default function SharedActivityScreen() {
                         <Image
                           source={{ uri: item.avatar_url }}
                           style={styles.avatarImage}
+                          contentFit="cover"
+                          cachePolicy="memory-disk"
+                          transition={150}
                         />
                       ) : (
                         <Text style={styles.avatarText}>
@@ -429,7 +432,9 @@ export default function SharedActivityScreen() {
                                   key={set.id || setIndex}
                                   style={styles.setText}
                                 >
-                                  {set.weight} kg × {set.reps}
+                                  {set.isBodyweight
+                                    ? `BW × ${set.reps}`
+                                    : `${set.weight} kg × ${set.reps}`}
                                 </Text>
                               ))}
                             </View>

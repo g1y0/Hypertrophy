@@ -6,7 +6,6 @@ import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Image,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -15,6 +14,7 @@ import {
   View,
 } from 'react-native';
 
+import { Image } from 'expo-image';
 import { supabase } from '../../lib/supabase';
 import CustomAlert from '../components/CustomAlert';
 import { useAuth } from '../context/AuthContext';
@@ -259,22 +259,24 @@ export default function ProfileScreen() {
             disabled={uploading}
           >
             {avatarUrl ? (
-              <Image
-                key={avatarUrl}
-                source={{ uri: avatarUrl, cache: 'reload' }}
-                style={styles.avatar}
-                resizeMode="cover"
-                onError={(event) => {
-                  console.error(
-                    'PROFILE IMAGE FAILED:',
-                    event.nativeEvent.error
-                  );
-                  showAlert(
-                    'Image Display Error',
-                    'Your profile picture could not be displayed.'
-                  );
-                }}
-              />
+             <Image
+  key={avatarUrl}
+  source={{ uri: avatarUrl }}
+  style={styles.avatar}
+  contentFit="cover"
+  cachePolicy="memory-disk"
+  transition={150}
+  onError={(event) => {
+    console.error(
+      'PROFILE IMAGE FAILED:',
+      event.error
+    );
+    showAlert(
+      'Image Display Error',
+      'Your profile picture could not be displayed.'
+    );
+  }}
+/>
             ) : (
               <View style={styles.avatarPlaceholder}>
                 <Ionicons name="person" size={48} color="#929B9C" />

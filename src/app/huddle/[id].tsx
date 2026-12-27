@@ -1,12 +1,13 @@
 
 import { Ionicons } from '@expo/vector-icons';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { decode } from 'base64-arraybuffer';
+import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Image,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -43,6 +44,12 @@ type Profile = {
 type HuddleMember = Member & {
   display_name: string;
   avatar_url: string | null;
+  avatar_path: string | null;
+};
+
+type CachedHuddleDetails = {
+  huddle: Huddle;
+  members: Array<Omit<HuddleMember, 'avatar_url'>>;
 };
 
 type LeaveHuddleResult = {
@@ -76,6 +83,11 @@ export default function HuddleDetailsScreen() {
 
   const isOwner = huddle?.owner_id === user?.id;
 
+  const cacheKey =
+    user && id
+      ? `@hypertrophy_huddle_details:${user.id}:${id}`
+      : null;
+
   const showAlert = (
     title: string,
     message: string,
@@ -105,129 +117,246 @@ export default function HuddleDetailsScreen() {
     });
   };
 
-  const fetchDetails = useCallback(async () => {
-    if (!user || !id) return;
+  // Save Huddle information without storing temporary signed image URLs.
+  const saveCachedDetails = useCallback(
+    async (
+      huddleData: Huddle,
+      memberData: HuddleMember[]
+    ) => {
+      if (!cacheKey) return;
 
-    setLoading(true);
+      try {
+        const cachedData: CachedHuddleDetails = {
+          huddle: huddleData,
+          members: memberData.map(
+            ({ avatar_url, ...member }) => member
+          ),
+        };
 
-    try {
-      const { data: huddleData, error: huddleError } = await supabase
-        .from('huddles')
-        .select('id, name, owner_id, created_at, photo_path')
-        .eq('id', id)
-        .single();
-
-      if (huddleError || !huddleData) {
-        console.error('Huddle details error:', huddleError?.message);
-        setHuddle(null);
-        setMembers([]);
-        setHuddlePhotoUrl(null);
-        return;
-      }
-
-      setHuddle(huddleData as Huddle);
-
-      if (huddleData.photo_path) {
-        const { data: photoData, error: photoError } =
-          await supabase.storage
-            .from('huddle-photos')
-            .createSignedUrl(huddleData.photo_path, 3600);
-
-        if (photoError) {
-          console.error('Huddle photo loading failed:', photoError.message);
-          setHuddlePhotoUrl(null);
-        } else {
-          setHuddlePhotoUrl(photoData.signedUrl);
-        }
-      } else {
-        setHuddlePhotoUrl(null);
-      }
-
-      const { data: memberData, error: memberError } = await supabase
-        .from('huddle_members')
-        .select('id, user_id, role, joined_at')
-        .eq('huddle_id', id)
-        .order('joined_at', { ascending: true });
-
-      if (memberError) throw memberError;
-
-      const memberRows = (memberData ?? []) as Member[];
-      const userIds = memberRows.map(member => member.user_id);
-
-      if (userIds.length === 0) {
-        setMembers([]);
-        return;
-      }
-
-      const { data: profileData, error: profileError } = await supabase
-        .from('profiles')
-        .select('id, display_name, avatar_path')
-        .in('id', userIds);
-
-      if (profileError) {
-        console.error('Huddle profiles error:', profileError.message);
-
-        setMembers(
-          memberRows.map(member => ({
-            ...member,
-            display_name: 'Athlete',
-            avatar_url: null,
-          }))
+        await AsyncStorage.setItem(
+          cacheKey,
+          JSON.stringify(cachedData)
         );
+      } catch (error) {
+        console.error('Failed to cache Huddle details:', error);
+      }
+    },
+    [cacheKey]
+  );
 
-        return;
+  const fetchDetails = useCallback(
+    async (showLoader = true) => {
+      if (!user || !id) return;
+
+      if (showLoader) {
+        setLoading(true);
       }
 
-      const profiles = (profileData ?? []) as Profile[];
-      const profileMap = new Map(
-        profiles.map(profile => [profile.id, profile])
-      );
+      try {
+        const { data: huddleData, error: huddleError } =
+          await supabase
+            .from('huddles')
+            .select('id, name, owner_id, created_at, photo_path')
+            .eq('id', id)
+            .single();
 
-      const memberResults = await Promise.all(
-        memberRows.map(async member => {
-          const profile = profileMap.get(member.user_id);
-          let avatarUrl: string | null = null;
+        if (huddleError || !huddleData) {
+          console.error('Huddle details error:', huddleError?.message);
+          setHuddle(null);
+          setMembers([]);
+          setHuddlePhotoUrl(null);
 
-          if (profile?.avatar_path) {
-            const { data: imageData, error: imageError } =
-              await supabase.storage
-                .from('profile-photos')
-                .createSignedUrl(profile.avatar_path, 3600);
-
-            if (imageError) {
-              console.error(
-                'Member avatar loading failed:',
-                imageError.message
-              );
-            } else {
-              avatarUrl = imageData.signedUrl;
-            }
+          if (cacheKey) {
+            await AsyncStorage.removeItem(cacheKey);
           }
 
-          return {
-            ...member,
-            display_name: profile?.display_name || 'Athlete',
-            avatar_url: avatarUrl,
-          };
-        })
-      );
+          return;
+        }
 
-      setMembers(memberResults);
-    } catch (error) {
-      console.error('Huddle fetch error:', error);
+        const fetchedHuddle = huddleData as Huddle;
 
-      showAlert(
-        'UNABLE TO LOAD HUDDLE',
-        error instanceof Error ? error.message : 'Something went wrong.'
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [user, id]);
+        setHuddle(fetchedHuddle);
 
+        // Generate a fresh signed Huddle photo URL.
+        if (fetchedHuddle.photo_path) {
+          const { data: photoData, error: photoError } =
+            await supabase.storage
+              .from('huddle-photos')
+              .createSignedUrl(fetchedHuddle.photo_path, 3600);
+
+          if (photoError) {
+            console.error(
+              'Huddle photo loading failed:',
+              photoError.message
+            );
+            setHuddlePhotoUrl(null);
+          } else {
+            setHuddlePhotoUrl(photoData.signedUrl);
+          }
+        } else {
+          setHuddlePhotoUrl(null);
+        }
+
+        const { data: memberData, error: memberError } =
+          await supabase
+            .from('huddle_members')
+            .select('id, user_id, role, joined_at')
+            .eq('huddle_id', id)
+            .order('joined_at', { ascending: true });
+
+        if (memberError) throw memberError;
+
+        const memberRows = (memberData ?? []) as Member[];
+        const userIds = memberRows.map(member => member.user_id);
+
+        if (userIds.length === 0) {
+          setMembers([]);
+          await saveCachedDetails(fetchedHuddle, []);
+          return;
+        }
+
+        const { data: profileData, error: profileError } =
+          await supabase
+            .from('profiles')
+            .select('id, display_name, avatar_path')
+            .in('id', userIds);
+
+        if (profileError) {
+          console.error(
+            'Huddle profiles error:',
+            profileError.message
+          );
+
+          const fallbackMembers: HuddleMember[] = memberRows.map(
+            member => ({
+              ...member,
+              display_name: 'Athlete',
+              avatar_url: null,
+              avatar_path: null,
+            })
+          );
+
+          setMembers(fallbackMembers);
+          await saveCachedDetails(fetchedHuddle, fallbackMembers);
+          return;
+        }
+
+        const profiles = (profileData ?? []) as Profile[];
+
+        const profileMap = new Map(
+          profiles.map(profile => [profile.id, profile])
+        );
+
+        const memberResults = await Promise.all(
+          memberRows.map(async member => {
+            const profile = profileMap.get(member.user_id);
+            let avatarUrl: string | null = null;
+
+            if (profile?.avatar_path) {
+              const { data: imageData, error: imageError } =
+                await supabase.storage
+                  .from('profile-photos')
+                  .createSignedUrl(profile.avatar_path, 3600);
+
+              if (imageError) {
+                console.error(
+                  'Member avatar loading failed:',
+                  imageError.message
+                );
+              } else {
+                avatarUrl = imageData.signedUrl;
+              }
+            }
+
+            return {
+              ...member,
+              display_name: profile?.display_name || 'Athlete',
+              avatar_url: avatarUrl,
+              avatar_path: profile?.avatar_path ?? null,
+            };
+          })
+        );
+
+        setMembers(memberResults);
+
+        // Store the latest successful Supabase response.
+        await saveCachedDetails(fetchedHuddle, memberResults);
+      } catch (error) {
+        console.error('Huddle fetch error:', error);
+
+        if (showLoader) {
+  showAlert(
+    'UNABLE TO LOAD HUDDLE',
+    error instanceof Error
+      ? error.message
+      : 'Something went wrong.'
+  );
+}
+      } finally {
+        if (showLoader) {
+          setLoading(false);
+        }
+      }
+    },
+    [user, id, cacheKey, saveCachedDetails]
+  );
+
+  // Load cached information first, then refresh it from Supabase.
   useEffect(() => {
-    if (!authLoading) fetchDetails();
-  }, [authLoading, fetchDetails]);
+    if (authLoading) return;
+
+    let cancelled = false;
+
+    const initialize = async () => {
+      if (!user || !id || !cacheKey) {
+        setLoading(false);
+        return;
+      }
+
+      let hasCache = false;
+
+      try {
+        const savedData = await AsyncStorage.getItem(cacheKey);
+
+        if (savedData) {
+          const parsed = JSON.parse(savedData) as CachedHuddleDetails;
+
+          if (
+            parsed?.huddle?.id === id &&
+            Array.isArray(parsed.members)
+          ) {
+            hasCache = true;
+
+            if (!cancelled) {
+              setHuddle(parsed.huddle);
+
+              setMembers(
+                parsed.members.map(member => ({
+                  ...member,
+                  avatar_url: null,
+                }))
+              );
+
+              setLoading(false);
+            }
+          }
+        }
+      } catch (error) {
+        console.error('Failed to load cached Huddle details:', error);
+      }
+
+      if (cancelled) return;
+
+      // Fetch current information. Keep cached content visible while this runs.
+      await fetchDetails(!hasCache);
+    };
+
+    void initialize();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authLoading, user, id, cacheKey, fetchDetails]);
 
   // Upload or change Huddle picture
   const uploadHuddlePhoto = async () => {
@@ -308,9 +437,12 @@ export default function HuddleDetailsScreen() {
 
       const oldPhotoPath = huddle.photo_path;
 
-      setHuddle(current =>
-        current ? { ...current, photo_path: filePath } : current
-      );
+      const updatedHuddle = {
+        ...huddle,
+        photo_path: filePath,
+      };
+
+      setHuddle(updatedHuddle);
 
       const { data: signedData, error: signedError } =
         await supabase.storage
@@ -318,11 +450,16 @@ export default function HuddleDetailsScreen() {
           .createSignedUrl(filePath, 3600);
 
       if (signedError) {
-        console.error('Signed URL creation failed:', signedError.message);
+        console.error(
+          'Signed URL creation failed:',
+          signedError.message
+        );
         setHuddlePhotoUrl(null);
       } else {
         setHuddlePhotoUrl(signedData.signedUrl);
       }
+
+      await saveCachedDetails(updatedHuddle, members);
 
       if (oldPhotoPath) {
         const { error: removeError } = await supabase.storage
@@ -346,7 +483,9 @@ export default function HuddleDetailsScreen() {
 
       showAlert(
         'UPLOAD FAILED',
-        error instanceof Error ? error.message : 'Something went wrong.'
+        error instanceof Error
+          ? error.message
+          : 'Something went wrong.'
       );
     } finally {
       setUploadingPhoto(false);
@@ -403,6 +542,11 @@ export default function HuddleDetailsScreen() {
             throw new Error('The server returned an unexpected response.');
           }
 
+          // Remove this Huddle's cached details after leaving.
+          if (cacheKey) {
+            await AsyncStorage.removeItem(cacheKey);
+          }
+
           if (result.action === 'transferred') {
             showAlert(
               'OWNERSHIP TRANSFERRED',
@@ -411,7 +555,6 @@ export default function HuddleDetailsScreen() {
               () => router.replace('/(tabs)/huddle')
             );
           } else if (result.action === 'deleted') {
-            // Clean up the Huddle photo from Supabase Storage.
             const { error: cleanupError } =
               await supabase.functions.invoke('cleanup-huddle-storage');
 
@@ -480,9 +623,13 @@ export default function HuddleDetailsScreen() {
 
           if (error) throw error;
 
-          setMembers(current =>
-            current.filter(item => item.user_id !== member.user_id)
+          const updatedMembers = members.filter(
+            item => item.user_id !== member.user_id
           );
+
+          setMembers(updatedMembers);
+
+          await saveCachedDetails(huddle, updatedMembers);
 
           showAlert(
             'MEMBER REMOVED',
@@ -540,7 +687,9 @@ export default function HuddleDetailsScreen() {
                 <Image
                   source={{ uri: huddlePhotoUrl }}
                   style={styles.huddlePhoto}
-                  resizeMode="cover"
+                  contentFit="cover"
+                  cachePolicy="memory-disk"
+                  transition={150}
                 />
               ) : (
                 <Text style={styles.huddleIconText}>
@@ -663,7 +812,7 @@ export default function HuddleDetailsScreen() {
               </Text>
             </View>
 
-            <Pressable onPress={fetchDetails}>
+            <Pressable onPress={() => fetchDetails(true)}>
               <Text style={styles.refreshText}>REFRESH</Text>
             </Pressable>
           </View>
@@ -685,7 +834,9 @@ export default function HuddleDetailsScreen() {
                         <Image
                           source={{ uri: member.avatar_url }}
                           style={styles.memberAvatarImage}
-                          resizeMode="cover"
+                          contentFit="cover"
+                          cachePolicy="memory-disk"
+                          transition={150}
                         />
                       ) : (
                         <Text style={styles.memberAvatarText}>

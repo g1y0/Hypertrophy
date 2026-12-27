@@ -1,10 +1,16 @@
 
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Clipboard from 'expo-clipboard';
+import { Image } from 'expo-image';
 import { Link, useRouter } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import {
   ActivityIndicator,
-  Image,
   Modal,
   Pressable,
   ScrollView,
@@ -45,6 +51,11 @@ export default function HuddleScreen() {
   const [huddles, setHuddles] = useState<Huddle[]>([]);
   const [huddlePhotoUrls, setHuddlePhotoUrls] = useState<Record<string, string>>({});
   const [loadingHuddles, setLoadingHuddles] = useState(false);
+  const [hasInitialHuddles, setHasInitialHuddles] = useState(false);
+
+  const hasInitialHuddlesRef = useRef(false);
+  const fetchRequestRef = useRef(0);
+
   const [creating, setCreating] = useState(false);
   const [joining, setJoining] = useState(false);
 
@@ -57,10 +68,15 @@ export default function HuddleScreen() {
     []
   );
 
+  // Fetch the latest Huddles from Supabase and update the local cache.
   const fetchHuddles = useCallback(async () => {
     if (!user) return;
 
-    setLoadingHuddles(true);
+    const requestId = ++fetchRequestRef.current;
+
+    if (!hasInitialHuddlesRef.current) {
+      setLoadingHuddles(true);
+    }
 
     try {
       const { data, error } = await supabase
@@ -70,12 +86,28 @@ export default function HuddleScreen() {
 
       if (error) throw error;
 
+      // Ignore an outdated request.
+      if (requestId !== fetchRequestRef.current) return;
+
       const fetchedHuddles = (data ?? []) as Huddle[];
 
+      // Update the screen immediately.
       setHuddles(fetchedHuddles);
 
+      // Save the latest Huddle list for this account.
+      try {
+        await AsyncStorage.setItem(
+          `@hypertrophy_huddles_${user.id}`,
+          JSON.stringify(fetchedHuddles)
+        );
+      } catch (cacheError) {
+        console.error('Failed to cache Huddles:', cacheError);
+      }
+
+      // Generate fresh signed photo URLs.
+      // Signed URLs expire, so we do not store them in AsyncStorage.
       const photoEntries = await Promise.all(
-        fetchedHuddles.map(async (huddle) => {
+        fetchedHuddles.map(async huddle => {
           if (!huddle.photo_path) {
             return [huddle.id, ''] as const;
           }
@@ -98,21 +130,86 @@ export default function HuddleScreen() {
         })
       );
 
+      if (requestId !== fetchRequestRef.current) return;
+
       setHuddlePhotoUrls(Object.fromEntries(photoEntries));
     } catch (error) {
+      if (requestId !== fetchRequestRef.current) return;
+
       const message =
-        error instanceof Error ? error.message : 'Something went wrong.';
+        error instanceof Error
+          ? error.message
+          : 'Something went wrong.';
 
       console.error('Fetch Huddles error:', message);
       showAlert('Unable to Load Huddles', message);
     } finally {
-      setLoadingHuddles(false);
+      if (requestId === fetchRequestRef.current) {
+        hasInitialHuddlesRef.current = true;
+        setHasInitialHuddles(true);
+        setLoadingHuddles(false);
+      }
     }
   }, [user, showAlert]);
 
+  // Load cached Huddles first, then refresh from Supabase.
   useEffect(() => {
-    void fetchHuddles();
-  }, [fetchHuddles]);
+    let mounted = true;
+
+    const loadCachedHuddles = async () => {
+      if (!user) {
+        hasInitialHuddlesRef.current = false;
+        setHasInitialHuddles(false);
+        setHuddles([]);
+        setHuddlePhotoUrls({});
+        setLoadingHuddles(false);
+        return;
+      }
+
+      hasInitialHuddlesRef.current = false;
+      setHasInitialHuddles(false);
+      setLoadingHuddles(true);
+
+      // Clear the previous account's content while loading this account.
+      setHuddles([]);
+      setHuddlePhotoUrls({});
+
+      try {
+        const cachedData = await AsyncStorage.getItem(
+          `@hypertrophy_huddles_${user.id}`
+        );
+
+        if (!mounted) return;
+
+        if (cachedData) {
+          const parsedData = JSON.parse(cachedData);
+
+          if (Array.isArray(parsedData)) {
+            setHuddles(parsedData);
+          }
+        }
+      } catch (error) {
+        console.error('Failed to load cached Huddles:', error);
+      }
+
+      if (!mounted) return;
+
+      // Cached content can now be displayed.
+      hasInitialHuddlesRef.current = true;
+      setHasInitialHuddles(true);
+      setLoadingHuddles(false);
+
+      // Refresh from Supabase in the background.
+      void fetchHuddles();
+    };
+
+    void loadCachedHuddles();
+
+    return () => {
+      mounted = false;
+      fetchRequestRef.current += 1;
+    };
+  }, [user?.id, fetchHuddles]);
 
   const resetModal = () => {
     setModalType(null);
@@ -335,7 +432,7 @@ export default function HuddleScreen() {
             </Pressable>
           </View>
 
-          {loadingHuddles ? (
+          {loadingHuddles && !hasInitialHuddles ? (
             <View style={styles.loadingCard}>
               <ActivityIndicator color={RED} />
             </View>
@@ -361,7 +458,9 @@ export default function HuddleScreen() {
                         <Image
                           source={{ uri: huddlePhotoUrls[huddle.id] }}
                           style={styles.huddleImage}
-                          resizeMode="cover"
+                          contentFit="cover"
+                          cachePolicy="memory-disk"
+                          transition={150}
                         />
                       ) : (
                         <Text style={styles.huddleIconText}>

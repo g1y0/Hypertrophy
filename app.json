@@ -35,7 +35,14 @@
           "resizeMode": "contain"
         }
       ],
-      "expo-notifications",
+      [
+        "expo-notifications",
+        {
+          "sounds": [
+            "./assets/sounds/rest_complete.wav"
+          ]
+        }
+      ],
       [
         "expo-widgets",
         {
@@ -43,7 +50,8 @@
           "enableAndroid": true
         }
       ],
-      "expo-audio"
+      "expo-audio",
+      "expo-image"
     ],
     "experiments": {
       "typedRoutes": true,
