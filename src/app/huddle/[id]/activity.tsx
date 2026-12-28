@@ -301,7 +301,6 @@ export default function SharedActivityScreen() {
         </Pressable>
 
         <View style={styles.header}>
-          <Text style={styles.eyebrow}>HUDDLE</Text>
           <Text style={styles.title}>Shared Activity</Text>
           <Text style={styles.subtitle}>
             Completed workouts from your Huddle members.
@@ -489,13 +488,6 @@ const styles = StyleSheet.create({
   header: {
     marginTop: 25,
     marginBottom: 28,
-  },
-  eyebrow: {
-    color: RED,
-    fontSize: 9,
-    fontWeight: '800',
-    letterSpacing: 1.5,
-    fontFamily: 'Roboto',
   },
   title: {
     color: '#F2F4F4',

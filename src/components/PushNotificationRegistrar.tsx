@@ -12,7 +12,7 @@ const DAILY_REMINDER_TYPE = 'daily-workout-reminder';
 const REST_TIMER_NOTIFICATION_TYPE = 'rest-timer-complete';
 
 const REST_TIMER_CHANNEL_ID = 'rest-timer-v2';
-const REST_TIMER_SOUND = 'rest-complete.wav';
+const REST_TIMER_SOUND = 'rest_complete.wav';
 
 const REMINDER_DAYS = 30;
 

@@ -21,6 +21,8 @@ const RED = '#EF4444';
 const GOLD = '#76501E';
 const STREAK_STORAGE_KEY = '@hypertrophy/app_streak';
 
+type DayStatus = 'workout' | 'rest' | 'skip';
+
 const getDateKey = (date: Date) =>
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 
@@ -31,24 +33,28 @@ const getRecordDateKey = (date: string | Date) => {
 
   const parsed = new Date(date);
 
-  if (Number.isNaN(parsed.getTime())) return '';
-
-  return getDateKey(parsed);
+  return Number.isNaN(parsed.getTime()) ? '' : getDateKey(parsed);
 };
 
 const formatDuration = (duration: number) => {
-  const totalSeconds = Math.max(0, Math.floor(Number(duration) || 0));
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
+  const total = Math.max(0, Math.floor(Number(duration) || 0));
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
 
   if (minutes >= 60) {
-    const hours = Math.floor(minutes / 60);
-    const remainingMinutes = minutes % 60;
-    return `${hours}h ${remainingMinutes}m`;
+    return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
   }
 
   return `${minutes}m ${seconds}s`;
 };
+
+const formatDateLabel = (date: string) =>
+  new Date(`${date}T12:00:00`).toLocaleDateString('default', {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric',
+  });
 
 export default function HomeScreen() {
   const router = useRouter();
@@ -79,8 +85,6 @@ export default function HomeScreen() {
   const today = new Date();
   const todayKey = getDateKey(today);
 
-  // Automatic Skip only begins on or after account creation.
-  // If the account creation date is unavailable, automatic Skip is disabled.
   const accountCreatedDate = user?.created_at
     ? getDateKey(new Date(user.created_at))
     : null;
@@ -94,11 +98,7 @@ export default function HomeScreen() {
     0
   ).getDate();
 
-  const firstDay = new Date(
-    currentYear,
-    currentMonth,
-    1
-  ).getDay();
+  const firstDay = new Date(currentYear, currentMonth, 1).getDay();
 
   const monthName = visibleMonth.toLocaleString('default', {
     month: 'long',
@@ -111,13 +111,10 @@ export default function HomeScreen() {
       )
     : null;
 
-  // This is the manually saved status, not the automatic Skip status.
   const selectedStatus = selectedDate
     ? dayStatuses?.[selectedDate] ?? null
     : null;
 
-  // Completed workouts take priority, followed by manual statuses.
-  // Automatic Skip only applies to eligible past dates.
   const selectedDisplayStatus = selectedDate
     ? selectedWorkout || completedDates.includes(selectedDate)
       ? 'workout'
@@ -130,24 +127,20 @@ export default function HomeScreen() {
     : null;
 
   const selectedDateLabel = selectedDate
-    ? new Date(`${selectedDate}T12:00:00`).toLocaleDateString(
-        'default',
-        {
-          weekday: 'long',
-          month: 'long',
-          day: 'numeric',
-          year: 'numeric',
-        }
-      )
+    ? formatDateLabel(selectedDate)
     : '';
+
+  const todayStatus = dayStatuses?.[todayKey] ?? null;
+
+  const displayWeight = (weight: number) => {
+    const unit = weightUnit ?? 'kg';
+    const value = unit === 'lbs' ? weight * 2.2046226218 : weight;
+    return `${Number(value.toFixed(1))} ${unit}`;
+  };
 
   const changeMonth = (amount: number) => {
     setVisibleMonth(previous =>
-      new Date(
-        previous.getFullYear(),
-        previous.getMonth() + amount,
-        1
-      )
+      new Date(previous.getFullYear(), previous.getMonth() + amount, 1)
     );
   };
 
@@ -156,19 +149,7 @@ export default function HomeScreen() {
     setVisibleMonth(new Date(now.getFullYear(), now.getMonth(), 1));
   };
 
-  const displayWeight = (weight: number) => {
-    const unit = weightUnit ?? 'kg';
-    const value =
-      unit === 'lbs' ? weight * 2.2046226218 : weight;
-
-    return `${Number(value.toFixed(1))} ${unit}`;
-  };
-
-  const handleTodayStatus = (
-    status: 'workout' | 'rest' | 'skip'
-  ) => {
-    const todayStatus = dayStatuses?.[todayKey] ?? null;
-
+  const handleTodayStatus = (status: DayStatus) => {
     if (todayStatus === status) {
       clearDayStatus(todayKey);
     } else {
@@ -176,10 +157,7 @@ export default function HomeScreen() {
     }
   };
 
-  // MARK A PAST DATE
-  const handleSelectedDateStatus = (
-    status: 'workout' | 'rest' | 'skip'
-  ) => {
+  const handleSelectedDateStatus = (status: DayStatus) => {
     if (!selectedDate || selectedDate >= todayKey) return;
 
     if (selectedStatus === status) {
@@ -189,6 +167,7 @@ export default function HomeScreen() {
     }
   };
 
+  // Refresh the profile image whenever Home is focused.
   useFocusEffect(
     useCallback(() => {
       let isActive = true;
@@ -207,7 +186,6 @@ export default function HomeScreen() {
             .single();
 
           if (error) throw error;
-
           if (!isActive) return;
 
           if (!data.avatar_path) {
@@ -238,6 +216,7 @@ export default function HomeScreen() {
     }, [user?.id])
   );
 
+  // Automatically hide the streak explanation.
   useEffect(() => {
     if (!showStreakInfo) return;
 
@@ -248,6 +227,7 @@ export default function HomeScreen() {
     return () => clearTimeout(timeout);
   }, [showStreakInfo]);
 
+  // Daily app-opening streak.
   useEffect(() => {
     let isMounted = true;
 
@@ -268,7 +248,7 @@ export default function HomeScreen() {
         if (savedData) {
           const parsed = JSON.parse(savedData);
           const previousStreak = Number(parsed.streak) || 0;
-          lastOpenedDate = parsed.lastOpenedDate;
+          lastOpenedDate = parsed.lastOpenedDate ?? '';
 
           if (lastOpenedDate === currentDateKey) {
             newStreak = previousStreak;
@@ -287,9 +267,7 @@ export default function HomeScreen() {
           );
         }
 
-        if (isMounted) {
-          setStreak(newStreak);
-        }
+        if (isMounted) setStreak(newStreak);
       } catch (error) {
         console.log('Unable to update app streak:', error);
       }
@@ -302,17 +280,44 @@ export default function HomeScreen() {
     };
   }, []);
 
+  const renderStatusButton = (
+    status: DayStatus,
+    label: string,
+    icon: keyof typeof Ionicons.glyphMap,
+    selected: boolean,
+    onPress: () => void
+  ) => (
+    <Pressable
+      onPress={onPress}
+      style={({ pressed }) => [
+  styles.statusButton,
+  selected &&
+    (status === 'workout'
+      ? styles.workoutSelected
+      : status === 'rest'
+        ? styles.restSelected
+        : styles.skipSelected),
+  pressed && styles.pressed,
+]}
+    >
+      <Ionicons name={icon} size={17} color="#F2F4F4" />
+      <Text style={[styles.statusButtonText, selected && styles.selectedStatusText]}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+
   return (
     <>
       <ScrollView
         style={styles.container}
         contentContainerStyle={{
           paddingTop: insets.top + (activeWorkout ? 67 : 0),
-          paddingBottom: 25,
+          paddingBottom: insets.bottom + 28,
         }}
         showsVerticalScrollIndicator={false}
       >
-        {/* HEADER */}
+        {/* TOP BAR */}
         <View style={styles.header}>
           <Pressable
             style={({ pressed }) => [
@@ -333,174 +338,178 @@ export default function HomeScreen() {
             ) : (
               <Ionicons
                 name="person-circle-outline"
-                size={38}
+                size={39}
                 color="#F2F4F4"
               />
             )}
           </Pressable>
 
-          <View style={styles.streakGroup}>
+          <View style={styles.brand}>
+            <Text style={styles.brandName}>HYPERTROPHY</Text>
+            <Text style={styles.brandSubtitle}>WORKOUT TRACKER</Text>
+          </View>
+
+          <View style={styles.streakWrapper}>
             <Pressable
               style={({ pressed }) => [
-                styles.streakContainer,
+                styles.streakPill,
                 pressed && styles.pressed,
               ]}
-              onPress={() => setShowStreakInfo(!showStreakInfo)}
+              onPress={() => setShowStreakInfo(value => !value)}
             >
-              <Ionicons name="flame" size={21} color={RED} />
+              <Ionicons name="flame" size={17} color={RED} />
               <Text style={styles.streakNumber}>{streak}</Text>
+              <Ionicons
+                name="chevron-down"
+                size={12}
+                color="#929B9C"
+              />
             </Pressable>
 
             {showStreakInfo && (
               <View style={styles.streakTooltip}>
-                <Text style={styles.streakTooltipTitle}>
-                  DAILY STREAK
-                </Text>
+                <Text style={styles.streakTooltipTitle}>DAILY STREAK</Text>
                 <Text style={styles.streakTooltipText}>
                   Consecutive days you've opened Hypertrophy. Open the app
-                  daily to keep your streak!
+                  daily to keep your streak.
                 </Text>
               </View>
             )}
           </View>
         </View>
 
-        {/* DASHBOARD */}
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>DASHBOARD</Text>
+        {/* MAIN ACTION */}
+        <View style={styles.mainSection}>
 
-          <View style={styles.sectionCard}>
-            <Text style={styles.cardLabel}>QUICK ACTIONS</Text>
+          <Pressable
+            style={({ pressed }) => [
+              styles.startCard,
+              pressed && styles.startCardPressed,
+            ]}
+            onPress={() => router.push('/start-training')}
+          >
+            <View style={styles.startCardContent}>
+              <View style={styles.startIcon}>
+                <Ionicons name="barbell-outline" size={23} color="#FFFFFF" />
+              </View>
+
+              <View style={styles.startText}>
+                <Text style={styles.startTitle}>Start Training</Text>
+                <Text style={styles.startDescription}>
+                  Choose a routine and begin your session.
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.startArrow}>
+              <Ionicons name="arrow-forward" size={19} color="#FFFFFF" />
+            </View>
+          </Pressable>
+
+          <View style={styles.quickActions}>
+            <Pressable
+              style={({ pressed }) => [
+                styles.quickAction,
+                pressed && styles.pressed,
+              ]}
+              onPress={() => router.push('/create-routine')}
+            >
+              <Ionicons name="add-circle-outline" size={20} color={RED} />
+              <View style={styles.quickActionText}>
+                <Text style={styles.quickActionTitle}>Create Routine</Text>
+                <Text style={styles.quickActionSubtitle}>Build a plan</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={15} color="#687273" />
+            </Pressable>
 
             <Pressable
               style={({ pressed }) => [
-                styles.primaryAction,
+                styles.quickAction,
                 pressed && styles.pressed,
               ]}
-              onPress={() => router.push('/start-training')}
+              onPress={() => router.push('/timer')}
             >
-              <Text style={styles.actionTitle}>Start Training</Text>
-              <Text style={styles.actionDescription}>
-                Choose a workout routine
-              </Text>
+              <Ionicons name="timer-outline" size={20} color={RED} />
+              <View style={styles.quickActionText}>
+                <Text style={styles.quickActionTitle}>Rest Timer</Text>
+                <Text style={styles.quickActionSubtitle}>Manage breaks</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={15} color="#687273" />
             </Pressable>
-
-            <View style={styles.secondaryActions}>
-              <Pressable
-                style={({ pressed }) => [
-                  styles.actionCard,
-                  pressed && styles.pressed,
-                ]}
-                onPress={() => router.push('/create-routine')}
-              >
-                <Text style={styles.actionTitle}>Create Routine</Text>
-                <Text style={styles.actionDescription}>
-                  Build a new routine
-                </Text>
-              </Pressable>
-
-              <Pressable
-                style={({ pressed }) => [
-                  styles.actionCard,
-                  pressed && styles.pressed,
-                ]}
-                onPress={() => router.push('/timer')}
-              >
-                <Text style={styles.actionTitle}>Rest Timer</Text>
-                <Text style={styles.actionDescription}>
-                  Manage rest periods
-                </Text>
-              </Pressable>
-            </View>
           </View>
         </View>
 
-        {/* TODAY'S STATUS */}
+        {/* TODAY */}
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>TODAY'S STATUS</Text>
-
-          <View style={styles.sectionCard}>
-            <Text style={styles.cardLabel}>SELECT YOUR DAY</Text>
-
-            <Text style={styles.statusDescription}>
-              Choose how today should appear on your workout calendar.
-              You can change or clear your selection anytime.
-            </Text>
-
-            <View style={styles.statusActions}>
-              <Pressable
-                style={({ pressed }) => [
-                  styles.statusButton,
-                  dayStatuses?.[todayKey] === 'workout' &&
-                    styles.workoutSelected,
-                  pressed && styles.pressed,
-                ]}
-                onPress={() => handleTodayStatus('workout')}
-              >
-                <Ionicons name="barbell-outline" size={18} color="#FFFFFF" />
-                <Text style={styles.statusButtonText}>WORKOUT</Text>
-              </Pressable>
-
-              <Pressable
-                style={({ pressed }) => [
-                  styles.statusButton,
-                  dayStatuses?.[todayKey] === 'rest' && styles.restSelected,
-                  pressed && styles.pressed,
-                ]}
-                onPress={() => handleTodayStatus('rest')}
-              >
-                <Ionicons name="moon-outline" size={18} color="#FFFFFF" />
-                <Text style={styles.statusButtonText}>REST</Text>
-              </Pressable>
-
-              <Pressable
-                style={({ pressed }) => [
-                  styles.statusButton,
-                  dayStatuses?.[todayKey] === 'skip' && styles.skipSelected,
-                  pressed && styles.pressed,
-                ]}
-                onPress={() => handleTodayStatus('skip')}
-              >
-                <Ionicons
-                  name="remove-circle-outline"
-                  size={18}
-                  color="#FFFFFF"
-                />
-                <Text style={styles.statusButtonText}>SKIP</Text>
-              </Pressable>
+          <View style={styles.sectionHeading}>
+            <View>
+              <Text style={styles.sectionTitle}>TODAY</Text>
+              <Text style={styles.sectionSubtitle}>
+                {today.toLocaleDateString('default', {
+                  weekday: 'long',
+                  month: 'long',
+                  day: 'numeric',
+                })}
+              </Text>
             </View>
 
-            {dayStatuses?.[todayKey] && (
-              <>
-                <Pressable
-                  style={styles.clearStatusButton}
-                  onPress={() => clearDayStatus(todayKey)}
-                >
-                  <Text style={styles.clearStatusText}>
-                    CLEAR SELECTION
-                  </Text>
-                </Pressable>
-
-                <Text style={styles.statusConfirmation}>
-                  Today is marked as a{' '}
-                  {dayStatuses[todayKey] === 'workout'
-                    ? 'workout day'
-                    : dayStatuses[todayKey] === 'rest'
-                      ? 'rest day'
-                      : 'skip day'}.
-                </Text>
-              </>
+            {todayStatus && (
+              <Pressable
+                onPress={() => clearDayStatus(todayKey)}
+                style={styles.clearTodayButton}
+              >
+                <Text style={styles.clearTodayText}>CLEAR</Text>
+              </Pressable>
             )}
           </View>
+
+          <View style={styles.todayCard}>
+            <Text style={styles.cardEyebrow}>HOW DOES TODAY LOOK?</Text>
+
+            <View style={styles.statusActions}>
+              {renderStatusButton(
+                'workout',
+                'WORKOUT',
+                'barbell-outline',
+                todayStatus === 'workout',
+                () => handleTodayStatus('workout')
+              )}
+
+              {renderStatusButton(
+                'rest',
+                'REST',
+                'moon-outline',
+                todayStatus === 'rest',
+                () => handleTodayStatus('rest')
+              )}
+
+              {renderStatusButton(
+                'skip',
+                'SKIP',
+                'remove-circle-outline',
+                todayStatus === 'skip',
+                () => handleTodayStatus('skip')
+              )}
+            </View>
+
+            <Text style={styles.todayHint}>
+              {todayStatus
+                ? `Today is marked as ${todayStatus === 'workout' ? 'a workout day' : todayStatus === 'rest' ? 'a rest day' : 'a skip day'}.`
+                : 'Choose a status to update your calendar.'}
+            </Text>
+          </View>
         </View>
 
-        {/* WORKOUT CALENDAR */}
+        {/* CALENDAR */}
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>WORKOUT CALENDAR</Text>
+          <View style={styles.sectionHeading}>
+            <View>
+              <Text style={styles.sectionTitle}>ACTIVITY</Text>
+              <Text style={styles.sectionSubtitle}>Your workout calendar</Text>
+            </View>
+          </View>
 
-          <View style={styles.sectionCard}>
-            <Text style={styles.cardLabel}>MONTHLY ACTIVITY</Text>
-
+          <View style={styles.calendarCard}>
             <View style={styles.monthNavigation}>
               <Pressable
                 style={({ pressed }) => [
@@ -509,11 +518,7 @@ export default function HomeScreen() {
                 ]}
                 onPress={() => changeMonth(-1)}
               >
-                <Ionicons
-                  name="chevron-back"
-                  size={20}
-                  color="#F2F4F4"
-                />
+                <Ionicons name="chevron-back" size={19} color="#DCE0E0" />
               </Pressable>
 
               <Text style={styles.month}>{monthName}</Text>
@@ -525,117 +530,84 @@ export default function HomeScreen() {
                 ]}
                 onPress={() => changeMonth(1)}
               >
-                <Ionicons
-                  name="chevron-forward"
-                  size={20}
-                  color="#F2F4F4"
-                />
+                <Ionicons name="chevron-forward" size={19} color="#DCE0E0" />
               </Pressable>
             </View>
 
-            {(currentYear !== today.getFullYear() ||
-              currentMonth !== today.getMonth()) && (
-              <Pressable
-                style={styles.currentMonthButton}
-                onPress={goToCurrentMonth}
-              >
-                <Ionicons name="today-outline" size={13} color={RED} />
-                <Text style={styles.currentMonthText}>
-                  BACK TO CURRENT MONTH
-                </Text>
-              </Pressable>
-            )}
-
             <View style={styles.calendar}>
-              {['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'].map(day => (
-                <View key={day} style={styles.calendarCell}>
+              {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((day, index) => (
+                <View key={`${day}-${index}`} style={styles.calendarCell}>
                   <Text style={styles.weekday}>{day}</Text>
                 </View>
               ))}
 
               {Array.from({ length: firstDay }).map((_, index) => (
-                <View
-                  key={`empty-${index}`}
-                  style={styles.calendarCell}
-                />
+                <View key={`empty-${index}`} style={styles.calendarCell} />
               ))}
 
-              {Array.from(
-                { length: daysInMonth },
-                (_, index) => index + 1
-              ).map(day => {
-                const key = getDateKey(
-                  new Date(currentYear, currentMonth, day)
-                );
+              {Array.from({ length: daysInMonth }, (_, index) => index + 1).map(
+                day => {
+                  const key = getDateKey(
+                    new Date(currentYear, currentMonth, day)
+                  );
 
-                const isWorkout = completedDates.includes(key);
-                const isToday = key === todayKey;
+                  const isWorkout = completedDates.includes(key);
+                  const isToday = key === todayKey;
 
-                // Workout takes priority, followed by manual status.
-                // Automatic Skip applies only after account creation
-                // and strictly before today.
-                const status = isWorkout
-                  ? 'workout'
-                  : dayStatuses?.[key] ??
-                    (accountCreatedDate &&
-                    key >= accountCreatedDate &&
-                    key < todayKey
-                      ? 'skip'
-                      : null);
+                  const status = isWorkout
+                    ? 'workout'
+                    : dayStatuses?.[key] ??
+                      (accountCreatedDate &&
+                      key >= accountCreatedDate &&
+                      key < todayKey
+                        ? 'skip'
+                        : null);
 
-                return (
-                  <View key={key} style={styles.calendarCell}>
-                    <Pressable
-                      onPress={() => setSelectedDate(key)}
-                      style={({ pressed }) => [
-                        styles.day,
+                  const isSelected = selectedDate === key;
 
-                        status === 'workout' && styles.workoutDay,
-                        status === 'rest' && styles.restDay,
-                        status === 'skip' && styles.skipDay,
-
-                        isToday && styles.today,
-                        pressed && styles.dayPressed,
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.dayText,
-                          status === 'workout' && styles.workoutDayText,
+                  return (
+                    <View key={key} style={styles.calendarCell}>
+                      <Pressable
+                        onPress={() => setSelectedDate(key)}
+                        style={({ pressed }) => [
+                          styles.day,
+                          status === 'workout' && styles.workoutDay,
+                          status === 'rest' && styles.restDay,
+                          status === 'skip' && styles.skipDay,
+                          isToday && styles.today,
+                          isSelected && styles.selectedDay,
+                          pressed && styles.dayPressed,
                         ]}
                       >
-                        {day}
-                      </Text>
-                    </Pressable>
-                  </View>
-                );
-              })}
+                        <Text
+                          style={[
+                            styles.dayText,
+                            status === 'workout' && styles.workoutDayText,
+                          ]}
+                        >
+                          {day}
+                        </Text>
+                      </Pressable>
+                    </View>
+                  );
+                }
+              )}
             </View>
 
-            {/* CALENDAR LEGEND */}
             <View style={styles.legend}>
               <View style={styles.legendItem}>
-                <View
-                  style={[styles.legendDot, { backgroundColor: RED }]}
-                />
+                <View style={[styles.legendDot, { backgroundColor: RED }]} />
                 <Text style={styles.legendText}>Workout</Text>
               </View>
 
               <View style={styles.legendItem}>
-                <View
-                  style={[
-                    styles.legendDot,
-                    { backgroundColor: '#444444' },
-                  ]}
-                />
-                <Text style={styles.legendText}>Rest day</Text>
+                <View style={[styles.legendDot, { backgroundColor: '#444B4C' }]} />
+                <Text style={styles.legendText}>Rest</Text>
               </View>
 
               <View style={styles.legendItem}>
-                <View
-                  style={[styles.legendDot, { backgroundColor: GOLD }]}
-                />
-                <Text style={styles.legendText}>Skip day</Text>
+                <View style={[styles.legendDot, { backgroundColor: GOLD }]} />
+                <Text style={styles.legendText}>Skip</Text>
               </View>
 
               <View style={styles.legendItem}>
@@ -645,17 +617,13 @@ export default function HomeScreen() {
             </View>
 
             <Text style={styles.calendarHint}>
-              Past dates from your account creation date without a recorded
-              workout or status are automatically marked as Skip. Earlier
-              dates remain unmarked. Tap a date to view its activity.
+              Tap a date to view its activity or update its status.
             </Text>
           </View>
         </View>
-
-        <View style={{ height: 25 }} />
       </ScrollView>
 
-      {/* CALENDAR DATE DETAILS */}
+      {/* DATE DETAILS */}
       <Modal
         visible={selectedDate !== null}
         transparent
@@ -666,19 +634,18 @@ export default function HomeScreen() {
           <View style={styles.detailsModal}>
             <View style={styles.modalHeader}>
               <View style={styles.modalTitleContainer}>
-                <Text style={styles.modalEyebrow}>
-                  CALENDAR ACTIVITY
-                </Text>
-                <Text style={styles.modalTitle}>
-                  {selectedDateLabel}
-                </Text>
+                <Text style={styles.modalEyebrow}>CALENDAR ACTIVITY</Text>
+                <Text style={styles.modalTitle}>{selectedDateLabel}</Text>
               </View>
 
               <Pressable
-                style={styles.closeButton}
+                style={({ pressed }) => [
+                  styles.closeButton,
+                  pressed && styles.pressed,
+                ]}
                 onPress={() => setSelectedDate(null)}
               >
-                <Ionicons name="close" size={22} color="#F2F4F4" />
+                <Ionicons name="close" size={21} color="#F2F4F4" />
               </Pressable>
             </View>
 
@@ -691,15 +658,13 @@ export default function HomeScreen() {
                   <View style={styles.summaryIcon}>
                     <Ionicons
                       name="barbell-outline"
-                      size={22}
+                      size={21}
                       color={RED}
                     />
                   </View>
 
                   <View style={styles.summaryText}>
-                    <Text style={styles.summaryLabel}>
-                      COMPLETED WORKOUT
-                    </Text>
+                    <Text style={styles.summaryLabel}>COMPLETED WORKOUT</Text>
                     <Text style={styles.summaryTitle}>
                       {selectedWorkout.routineName}
                     </Text>
@@ -709,11 +674,11 @@ export default function HomeScreen() {
                 <View style={styles.durationRow}>
                   <Ionicons
                     name="time-outline"
-                    size={16}
+                    size={15}
                     color="#929B9C"
                   />
                   <Text style={styles.durationText}>
-                    Duration: {formatDuration(selectedWorkout.duration)}
+                    {formatDuration(selectedWorkout.duration)}
                   </Text>
                 </View>
 
@@ -732,7 +697,10 @@ export default function HomeScreen() {
                         </Text>
 
                         <Text style={styles.setDetailValue}>
-                          {displayWeight(set.weight)} × {set.reps} reps
+                          {set.isBodyweight
+                            ? 'BW'
+                            : displayWeight(set.weight)}{' '}
+                          × {set.reps} reps
                         </Text>
                       </View>
                     ))}
@@ -741,17 +709,23 @@ export default function HomeScreen() {
               </ScrollView>
             ) : selectedDisplayStatus ? (
               <View style={styles.emptyActivity}>
-                <Ionicons
-                  name={
-                    selectedDisplayStatus === 'workout'
-                      ? 'barbell-outline'
-                      : selectedDisplayStatus === 'rest'
-                        ? 'moon-outline'
-                        : 'remove-circle-outline'
-                  }
-                  size={30}
-                  color="#929B9C"
-                />
+                <View style={styles.emptyActivityIcon}>
+                  <Ionicons
+                    name={
+                      selectedDisplayStatus === 'workout'
+                        ? 'barbell-outline'
+                        : selectedDisplayStatus === 'rest'
+                          ? 'moon-outline'
+                          : 'remove-circle-outline'
+                    }
+                    size={25}
+                    color={
+                      selectedDisplayStatus === 'workout'
+                        ? RED
+                        : '#929B9C'
+                    }
+                  />
+                </View>
 
                 <Text style={styles.emptyActivityTitle}>
                   {selectedDisplayStatus === 'workout'
@@ -778,90 +752,49 @@ export default function HomeScreen() {
               </View>
             ) : (
               <View style={styles.emptyActivity}>
-                <Ionicons
-                  name="calendar-outline"
-                  size={30}
-                  color="#929B9C"
-                />
+                <View style={styles.emptyActivityIcon}>
+                  <Ionicons
+                    name="calendar-outline"
+                    size={25}
+                    color="#929B9C"
+                  />
+                </View>
 
                 <Text style={styles.emptyActivityTitle}>No Activity</Text>
-
                 <Text style={styles.emptyActivityText}>
                   There is no recorded workout or day status for this date.
                 </Text>
               </View>
             )}
 
-            {/* PAST DATE STATUS OPTIONS */}
             {selectedDate && selectedDate < todayKey && (
               <View style={styles.pastDateStatus}>
-                <Text style={styles.pastDateStatusTitle}>
-                  MARK THIS DAY
-                </Text>
+                <Text style={styles.pastDateStatusTitle}>UPDATE THIS DAY</Text>
 
                 <View style={styles.statusActions}>
-                  <Pressable
-                    style={({ pressed }) => [
-                      styles.statusButton,
-                      selectedStatus === 'workout' &&
-                        styles.workoutSelected,
-                      pressed && styles.pressed,
-                    ]}
-                    onPress={() =>
-                      handleSelectedDateStatus('workout')
-                    }
-                  >
-                    <Ionicons
-                      name="barbell-outline"
-                      size={18}
-                      color="#FFFFFF"
-                    />
-                    <Text style={styles.statusButtonText}>
-                      WORKOUT
-                    </Text>
-                  </Pressable>
+                  {renderStatusButton(
+                    'workout',
+                    'WORKOUT',
+                    'barbell-outline',
+                    selectedStatus === 'workout',
+                    () => handleSelectedDateStatus('workout')
+                  )}
 
-                  <Pressable
-                    style={({ pressed }) => [
-                      styles.statusButton,
-                      selectedStatus === 'rest' &&
-                        styles.restSelected,
-                      pressed && styles.pressed,
-                    ]}
-                    onPress={() =>
-                      handleSelectedDateStatus('rest')
-                    }
-                  >
-                    <Ionicons
-                      name="moon-outline"
-                      size={18}
-                      color="#FFFFFF"
-                    />
-                    <Text style={styles.statusButtonText}>
-                      REST
-                    </Text>
-                  </Pressable>
+                  {renderStatusButton(
+                    'rest',
+                    'REST',
+                    'moon-outline',
+                    selectedStatus === 'rest',
+                    () => handleSelectedDateStatus('rest')
+                  )}
 
-                  <Pressable
-                    style={({ pressed }) => [
-                      styles.statusButton,
-                      selectedStatus === 'skip' &&
-                        styles.skipSelected,
-                      pressed && styles.pressed,
-                    ]}
-                    onPress={() =>
-                      handleSelectedDateStatus('skip')
-                    }
-                  >
-                    <Ionicons
-                      name="remove-circle-outline"
-                      size={18}
-                      color="#FFFFFF"
-                    />
-                    <Text style={styles.statusButtonText}>
-                      SKIP
-                    </Text>
-                  </Pressable>
+                  {renderStatusButton(
+                    'skip',
+                    'SKIP',
+                    'remove-circle-outline',
+                    selectedStatus === 'skip',
+                    () => handleSelectedDateStatus('skip')
+                  )}
                 </View>
 
                 {selectedStatus && (
@@ -869,9 +802,7 @@ export default function HomeScreen() {
                     style={styles.clearStatusButton}
                     onPress={() => clearDayStatus(selectedDate)}
                   >
-                    <Text style={styles.clearStatusText}>
-                      CLEAR SELECTION
-                    </Text>
+                    <Text style={styles.clearStatusText}>CLEAR SELECTION</Text>
                   </Pressable>
                 )}
               </View>
@@ -899,69 +830,85 @@ const styles = StyleSheet.create({
     backgroundColor: '#202829',
   },
 
+  // Header
   header: {
-    paddingHorizontal: 22,
-    paddingTop: 15,
-    paddingBottom: 18,
+    minHeight: 66,
+    paddingHorizontal: 21,
+    paddingTop: 9,
+    paddingBottom: 13,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 15,
+    gap: 12,
     zIndex: 20,
     elevation: 20,
   },
   profileButton: {
-    width: 40,
-    height: 40,
+    width: 39,
+    height: 39,
     borderRadius: 20,
     overflow: 'hidden',
-    justifyContent: 'center',
     alignItems: 'center',
+    justifyContent: 'center',
   },
   profileImage: {
     width: '100%',
     height: '100%',
     borderRadius: 20,
   },
-  streakGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
+  brand: {
+    flex: 1,
+    gap: 2,
+  },
+  brandName: {
+    color: '#F2F4F4',
+    fontSize: 13,
+    fontWeight: 'bold',
+    letterSpacing: 1.5,
+    fontFamily: 'Roboto',
+  },
+  brandSubtitle: {
+    color: '#778182',
+    fontSize: 8,
+    letterSpacing: 1.8,
+    fontFamily: 'Roboto',
+  },
+  streakWrapper: {
     zIndex: 30,
     elevation: 30,
   },
-  streakContainer: {
+  streakPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: 6,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    borderRadius: 20,
     backgroundColor: '#293233',
     borderWidth: 1,
-    borderColor: '#465051',
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-    borderRadius: 20,
+    borderColor: '#3B4647',
   },
   streakNumber: {
     color: '#F2F4F4',
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: 'bold',
     fontFamily: 'Roboto',
   },
   streakTooltip: {
     position: 'absolute',
-    top: 42,
-    left: 0,
+    top: 43,
+    right: 0,
+    width: 195,
+    padding: 12,
     backgroundColor: '#293233',
     borderWidth: 1,
     borderColor: '#465051',
-    borderRadius: 5,
-    padding: 12,
-    width: 190,
+    borderRadius: 6,
     zIndex: 100,
     elevation: 10,
   },
   streakTooltipTitle: {
     color: RED,
-    fontSize: 10,
+    fontSize: 9,
     fontWeight: 'bold',
     letterSpacing: 1.2,
     marginBottom: 5,
@@ -974,78 +921,163 @@ const styles = StyleSheet.create({
     fontFamily: 'Roboto',
   },
 
-  section: {
+  // Main action
+  mainSection: {
     marginHorizontal: 20,
-    marginBottom: 24,
+    marginTop: 8,
+    marginBottom: 29,
   },
-  sectionTitle: {
-    color: '#B7C0C0',
-    fontSize: 11,
+  intro: {
+    marginBottom: 19,
+  },
+  eyebrow: {
+    color: RED,
+    fontSize: 9,
     fontWeight: 'bold',
-    letterSpacing: 2,
-    marginBottom: 14,
+    letterSpacing: 1.8,
+    marginBottom: 8,
     fontFamily: 'Roboto',
   },
-  sectionCard: {
-    backgroundColor: '#293233',
-    borderWidth: 1,
-    borderColor: '#465051',
-    padding: 20,
-    borderRadius: 5,
+  heading: {
+    color: '#F2F4F4',
+    fontSize: 25,
+    fontWeight: 'bold',
+    letterSpacing: -0.6,
+    fontFamily: 'Roboto',
   },
-  cardLabel: {
+  introDescription: {
     color: '#929B9C',
-    fontSize: 10,
-    letterSpacing: 1.5,
-    marginBottom: 14,
+    fontSize: 12,
+    marginTop: 6,
     fontFamily: 'Roboto',
   },
-
-  primaryAction: {
+  startCard: {
+    minHeight: 116,
+    paddingHorizontal: 18,
+    paddingVertical: 19,
     backgroundColor: RED,
-    padding: 18,
-    borderRadius: 5,
-    minHeight: 105,
+    borderRadius: 7,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  startCardPressed: {
+    opacity: 0.88,
+    transform: [{ scale: 0.985 }],
+  },
+  startCardContent: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+  },
+  startIcon: {
+    width: 43,
+    height: 43,
+    borderRadius: 6,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    alignItems: 'center',
     justifyContent: 'center',
   },
-  actionTitle: {
-    color: '#F4F6F6',
-    fontSize: 16,
+  startText: {
+    flex: 1,
+  },
+  startTitle: {
+    color: '#FFFFFF',
+    fontSize: 17,
     fontWeight: 'bold',
     fontFamily: 'Roboto',
   },
-  actionDescription: {
-    color: '#D4D8D8',
-    fontSize: 12,
+  startDescription: {
+    color: '#FFE4E4',
+    fontSize: 11,
+    lineHeight: 16,
     marginTop: 5,
+    maxWidth: 205,
     fontFamily: 'Roboto',
   },
-  secondaryActions: {
+  startArrow: {
+    width: 34,
+    height: 34,
+    borderRadius: 18,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: 8,
+  },
+  quickActions: {
     flexDirection: 'row',
     gap: 10,
     marginTop: 10,
   },
-  actionCard: {
+  quickAction: {
     flex: 1,
-    backgroundColor: '#202829',
+    minHeight: 66,
+    paddingHorizontal: 11,
+    paddingVertical: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#293233',
     borderWidth: 1,
-    borderColor: '#465051',
-    padding: 13,
-    borderRadius: 5,
-    minHeight: 85,
-    justifyContent: 'center',
+    borderColor: '#3B4647',
+    borderRadius: 6,
   },
-  pressed: {
-    opacity: 0.75,
-    transform: [{ scale: 0.98 }],
+  quickActionText: {
+    flex: 1,
+  },
+  quickActionTitle: {
+    color: '#E9EEEE',
+    fontSize: 10,
+    fontWeight: 'bold',
+    fontFamily: 'Roboto',
+  },
+  quickActionSubtitle: {
+    color: '#858F90',
+    fontSize: 9,
+    marginTop: 4,
+    fontFamily: 'Roboto',
   },
 
-  statusDescription: {
-    color: '#929B9C',
-    fontSize: 12,
-    lineHeight: 18,
-    marginBottom: 16,
+  // Sections
+  section: {
+    marginHorizontal: 20,
+    marginBottom: 28,
+  },
+  sectionHeading: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 13,
+  },
+  sectionTitle: {
+    color: '#E6EAEA',
+    fontSize: 11,
+    fontWeight: 'bold',
+    letterSpacing: 1.7,
     fontFamily: 'Roboto',
+  },
+  sectionSubtitle: {
+    color: '#7F898A',
+    fontSize: 10,
+    marginTop: 5,
+    fontFamily: 'Roboto',
+  },
+  cardEyebrow: {
+    color: '#899394',
+    fontSize: 9,
+    letterSpacing: 1.2,
+    marginBottom: 13,
+    fontFamily: 'Roboto',
+  },
+
+  // Today's status
+  todayCard: {
+    padding: 16,
+    backgroundColor: '#293233',
+    borderWidth: 1,
+    borderColor: '#3B4647',
+    borderRadius: 6,
   },
   statusActions: {
     flexDirection: 'row',
@@ -1053,93 +1085,85 @@ const styles = StyleSheet.create({
   },
   statusButton: {
     flex: 1,
-    minHeight: 48,
-    flexDirection: 'column',
+    minHeight: 47,
+    paddingHorizontal: 3,
+    paddingVertical: 8,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 5,
+    gap: 6,
     backgroundColor: '#202829',
     borderWidth: 1,
     borderColor: '#465051',
     borderRadius: 5,
-    paddingHorizontal: 4,
-    paddingVertical: 8,
   },
   statusButtonText: {
-    color: '#B7C0C0',
+    color: '#AAB3B3',
     fontSize: 9,
     fontWeight: 'bold',
-    letterSpacing: 0.5,
+    letterSpacing: 0.4,
     fontFamily: 'Roboto',
+  },
+  selectedStatusText: {
+    color: '#FFFFFF',
   },
   workoutSelected: {
     backgroundColor: RED,
     borderColor: RED,
   },
   restSelected: {
-    backgroundColor: '#444444',
-    borderColor: '#777777',
+    backgroundColor: '#444B4C',
+    borderColor: '#737D7E',
   },
   skipSelected: {
     backgroundColor: GOLD,
-    borderColor: '#B7791F',
+    borderColor: '#A97832',
   },
-  clearStatusButton: {
-    alignSelf: 'center',
-    paddingVertical: 12,
-    paddingHorizontal: 15,
-    marginTop: 5,
-  },
-  clearStatusText: {
-    color: RED,
+  todayHint: {
+    color: '#778182',
     fontSize: 10,
-    fontWeight: 'bold',
-    letterSpacing: 1,
-    fontFamily: 'Roboto',
-  },
-  statusConfirmation: {
-    color: '#929B9C',
-    fontSize: 11,
+    marginTop: 12,
     textAlign: 'center',
-    marginTop: 2,
     fontFamily: 'Roboto',
   },
-
+  clearTodayButton: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  clearTodayText: {
+    color: RED,
+    fontSize: 9,
+    fontWeight: 'bold',
+    letterSpacing: 0.8,
+    fontFamily: 'Roboto',
+  },
+  calendarCard: {
+    padding: 16,
+    backgroundColor: '#293233',
+    borderWidth: 1,
+    borderColor: '#3B4647',
+    borderRadius: 6,
+  },
   monthNavigation: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 12,
+    marginBottom: 13,
   },
   monthArrow: {
-    width: 34,
-    height: 34,
-    borderRadius: 5,
+    width: 32,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
     backgroundColor: '#202829',
     borderWidth: 1,
     borderColor: '#465051',
-    alignItems: 'center',
-    justifyContent: 'center',
+    borderRadius: 5,
   },
   month: {
-    color: '#AAB2B2',
-    fontSize: 14,
-    fontWeight: '500',
-    fontFamily: 'Roboto',
-  },
-  currentMonthButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 8,
-    marginBottom: 8,
-  },
-  currentMonthText: {
-    color: RED,
-    fontSize: 9,
+    color: '#E9EEEE',
+    fontSize: 13,
     fontWeight: 'bold',
-    letterSpacing: 1,
     fontFamily: 'Roboto',
   },
   calendar: {
@@ -1149,10 +1173,11 @@ const styles = StyleSheet.create({
   calendarCell: {
     width: '14.2857%',
     alignItems: 'center',
+    justifyContent: 'center',
     paddingVertical: 5,
   },
   weekday: {
-    color: '#777777',
+    color: '#707B7C',
     fontSize: 10,
     fontWeight: 'bold',
     fontFamily: 'Roboto',
@@ -1161,12 +1186,12 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 17,
-    justifyContent: 'center',
     alignItems: 'center',
+    justifyContent: 'center',
   },
   dayText: {
-    color: '#FFFFFF',
-    fontSize: 12,
+    color: '#E3E8E8',
+    fontSize: 11,
     fontFamily: 'Roboto',
   },
   workoutDay: {
@@ -1177,7 +1202,7 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
   },
   restDay: {
-    backgroundColor: '#444444',
+    backgroundColor: '#444B4C',
   },
   skipDay: {
     backgroundColor: GOLD,
@@ -1186,15 +1211,22 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#FFFFFF',
   },
+  selectedDay: {
+    borderWidth: 2,
+    borderColor: '#FFFFFF',
+  },
   dayPressed: {
     opacity: 0.65,
-    transform: [{ scale: 0.92 }],
+    transform: [{ scale: 0.9 }],
   },
   legend: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 18,
-    marginTop: 18,
+    gap: 15,
+    marginTop: 17,
+    paddingTop: 14,
+    borderTopWidth: 1,
+    borderTopColor: '#3B4647',
   },
   legendItem: {
     flexDirection: 'row',
@@ -1202,74 +1234,81 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   legendDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
   },
   todayLegendDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
     borderWidth: 1,
     borderColor: '#FFFFFF',
   },
   legendText: {
-    color: '#AAAAAA',
-    fontSize: 11,
+    color: '#929B9C',
+    fontSize: 10,
     fontFamily: 'Roboto',
   },
   calendarHint: {
-    color: '#777F80',
-    fontSize: 10,
+    color: '#737E7F',
+    fontSize: 9,
+    lineHeight: 14,
     textAlign: 'center',
-    marginTop: 15,
-    lineHeight: 15,
+    marginTop: 14,
     fontFamily: 'Roboto',
   },
 
+  // General press feedback
+  pressed: {
+    opacity: 0.72,
+    transform: [{ scale: 0.97 }],
+  },
+
+  // Date modal
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.75)',
+    backgroundColor: 'rgba(0,0,0,0.78)',
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 22,
+    padding: 20,
   },
   detailsModal: {
     width: '100%',
-    maxHeight: '82%',
+    maxHeight: '84%',
+    padding: 18,
     backgroundColor: '#293233',
     borderWidth: 1,
     borderColor: '#465051',
     borderRadius: 7,
-    padding: 20,
   },
   modalHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
-    marginBottom: 20,
+    marginBottom: 18,
   },
   modalTitleContainer: {
     flex: 1,
-    paddingRight: 10,
+    paddingRight: 12,
   },
   modalEyebrow: {
     color: RED,
     fontSize: 9,
     fontWeight: 'bold',
-    letterSpacing: 1.5,
+    letterSpacing: 1.4,
     marginBottom: 6,
     fontFamily: 'Roboto',
   },
   modalTitle: {
     color: '#F2F4F4',
-    fontSize: 17,
+    fontSize: 16,
     fontWeight: 'bold',
     fontFamily: 'Roboto',
   },
   closeButton: {
-    width: 32,
-    height: 32,
+    width: 31,
+    height: 31,
     borderRadius: 5,
     backgroundColor: '#202829',
     alignItems: 'center',
@@ -1281,14 +1320,14 @@ const styles = StyleSheet.create({
   workoutSummary: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 11,
+    padding: 12,
     backgroundColor: '#202829',
     borderRadius: 5,
-    padding: 13,
   },
   summaryIcon: {
-    width: 42,
-    height: 42,
+    width: 39,
+    height: 39,
     borderRadius: 5,
     backgroundColor: '#352729',
     alignItems: 'center',
@@ -1299,14 +1338,14 @@ const styles = StyleSheet.create({
   },
   summaryLabel: {
     color: '#929B9C',
-    fontSize: 9,
+    fontSize: 8,
     letterSpacing: 1,
     marginBottom: 5,
     fontFamily: 'Roboto',
   },
   summaryTitle: {
     color: '#F2F4F4',
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: 'bold',
     fontFamily: 'Roboto',
   },
@@ -1314,34 +1353,34 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 7,
-    marginTop: 13,
-    marginBottom: 20,
+    marginTop: 12,
+    marginBottom: 18,
   },
   durationText: {
     color: '#B7C0C0',
-    fontSize: 12,
+    fontSize: 11,
     fontFamily: 'Roboto',
   },
   detailsSectionTitle: {
     color: '#929B9C',
-    fontSize: 10,
-    letterSpacing: 1.3,
-    marginBottom: 10,
+    fontSize: 9,
+    letterSpacing: 1.2,
+    marginBottom: 9,
     fontFamily: 'Roboto',
   },
   exerciseDetail: {
+    padding: 11,
+    marginBottom: 8,
     backgroundColor: '#202829',
     borderWidth: 1,
     borderColor: '#394344',
     borderRadius: 5,
-    padding: 12,
-    marginBottom: 9,
   },
   exerciseDetailName: {
     color: '#F2F4F4',
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: 'bold',
-    marginBottom: 10,
+    marginBottom: 8,
     fontFamily: 'Roboto',
   },
   setDetailRow: {
@@ -1353,61 +1392,79 @@ const styles = StyleSheet.create({
   },
   setDetailLabel: {
     color: '#929B9C',
-    fontSize: 11,
+    fontSize: 10,
     fontFamily: 'Roboto',
   },
   setDetailValue: {
     color: '#DCE0E0',
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: '500',
     fontFamily: 'Roboto',
   },
   emptyActivity: {
     alignItems: 'center',
-    paddingVertical: 25,
+    paddingVertical: 23,
+  },
+  emptyActivityIcon: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: '#202829',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   emptyActivityTitle: {
     color: '#F2F4F4',
     fontSize: 14,
     fontWeight: 'bold',
-    marginTop: 12,
+    marginTop: 11,
     fontFamily: 'Roboto',
   },
   emptyActivityText: {
     color: '#929B9C',
-    fontSize: 11,
+    fontSize: 10,
     textAlign: 'center',
-    lineHeight: 17,
+    lineHeight: 16,
     marginTop: 6,
     fontFamily: 'Roboto',
   },
-
-  // PAST DATE STATUS OPTIONS
   pastDateStatus: {
-    marginTop: 20,
-    paddingTop: 15,
+    marginTop: 17,
+    paddingTop: 14,
     borderTopWidth: 1,
     borderTopColor: '#465051',
   },
   pastDateStatusTitle: {
     color: '#929B9C',
-    fontSize: 10,
+    fontSize: 9,
     fontWeight: 'bold',
-    letterSpacing: 1.3,
-    marginBottom: 12,
+    letterSpacing: 1.2,
+    marginBottom: 11,
     fontFamily: 'Roboto',
   },
-
+  clearStatusButton: {
+    alignSelf: 'center',
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+  },
+  clearStatusText: {
+    color: RED,
+    fontSize: 9,
+    fontWeight: 'bold',
+    letterSpacing: 1,
+    fontFamily: 'Roboto',
+  },
   modalDoneButton: {
+    minHeight: 45,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 16,
     backgroundColor: RED,
     borderRadius: 5,
-    paddingVertical: 14,
-    alignItems: 'center',
-    marginTop: 18,
   },
   modalDoneText: {
     color: '#FFFFFF',
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: 'bold',
     letterSpacing: 1,
     fontFamily: 'Roboto',

@@ -1,6 +1,20 @@
-import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
 import {
+  Stack,
+  useFocusEffect,
+  useLocalSearchParams,
+  useRouter,
+} from 'expo-router';
+import {
+  ComponentRef,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import {
+  BackHandler,
+  FlatList,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -9,6 +23,14 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import {
+  DraxHandle,
+  SortableContainer,
+  SortableItem,
+  useSortableList,
+} from 'react-native-drax';
+
 import CustomAlert from '../components/CustomAlert';
 import { Exercise, useWorkouts } from '../context/WorkoutContext';
 
@@ -104,6 +126,19 @@ function normalizeExerciseName(name: string) {
   return name.trim().toLowerCase();
 }
 
+// Turns a routine into a string so the edited and saved versions can be compared.
+function getRoutineSnapshot(name: string, exercises: Exercise[]) {
+  return JSON.stringify([
+    name.trim(),
+    exercises.map(exercise => [
+      exercise.id,
+      exercise.name.trim(),
+      exercise.targetSets,
+      exercise.targetReps.trim(),
+    ]),
+  ]);
+}
+
 export default function RoutineDetailsScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
@@ -137,12 +172,58 @@ export default function RoutineDetailsScreen() {
     onConfirm?: () => void;
   } | null>(null);
 
+  const listRef = useRef<ComponentRef<typeof FlatList<Exercise>>>(null);
+  const scrollY = useRef(0);
+  const contentHeight = useRef(0);
+  const keepPlace = useRef(false);
+
+  const sortable = useSortableList({
+    data: exercises,
+    keyExtractor: item => item.id,
+    onReorder: ({ data }) => setExercises(data),
+  });
+
   useEffect(() => {
     if (routine) {
       setRoutineName(routine.name);
       setExercises(routine.exercises.map(exercise => ({ ...exercise })));
     }
   }, [routine?.id]);
+
+  const hasUnsavedChanges =
+    !!routine &&
+    getRoutineSnapshot(routineName, exercises) !==
+      getRoutineSnapshot(routine.name, routine.exercises);
+
+  const handleExitAttempt = useCallback(() => {
+    if (!hasUnsavedChanges) {
+      router.back();
+      return;
+    }
+
+    setNotification({
+      title: 'UNSAVED CHANGES',
+      message:
+        'Your changes have not been saved. Are you sure you want to exit? Your changes will be lost.',
+      buttonText: 'EXIT',
+      secondaryButtonText: 'KEEP EDITING',
+      onConfirm: () => router.back(),
+    });
+  }, [hasUnsavedChanges, router]);
+
+  useFocusEffect(
+    useCallback(() => {
+      const subscription = BackHandler.addEventListener(
+        'hardwareBackPress',
+        () => {
+          handleExitAttempt();
+          return true;
+        }
+      );
+
+      return () => subscription.remove();
+    }, [handleExitAttempt])
+  );
 
   const allExercises: LibraryExercise[] = useMemo(
     () => [
@@ -164,9 +245,11 @@ export default function RoutineDetailsScreen() {
   const filteredExercises = allExercises.filter(exercise => {
     const matchesGroup =
       selectedGroup === 'All' || exercise.muscleGroup === selectedGroup;
+
     const matchesSearch = exercise.name
       .toLowerCase()
       .includes(searchQuery.trim().toLowerCase());
+
     return matchesGroup && matchesSearch;
   });
 
@@ -175,20 +258,35 @@ export default function RoutineDetailsScreen() {
     0
   );
 
-  if (!routine) {
-    return (
-      <View style={[styles.container, styles.notFound]}>
-        <Text style={styles.notFoundTitle}>Routine not found</Text>
-        <Pressable onPress={() => router.back()}>
-          <Text style={styles.backText}>GO BACK</Text>
-        </Pressable>
-      </View>
-    );
-  }
+  const addLibraryExercise = (name: string) => {
+    const setCount = Number(sets);
 
-  const selectLibraryExercise = (name: string) => {
-    setExerciseName(name);
-    setLibraryVisible(false);
+    const newExercise: Exercise = {
+      id: `${Date.now()}-${Math.random()}`,
+      name: name,
+      // Uses the SETS and REPS fields, or 3 x 10 if they are empty or invalid.
+      targetSets: Number.isInteger(setCount) && setCount > 0 ? setCount : 3,
+      targetReps: reps.trim() || '10',
+    };
+
+    keepPlace.current = true;
+    setExercises(current => [...current, newExercise]);
+  };
+
+  // New rows appear above the library, so scroll by the same amount
+  // to keep the library where it is on screen.
+  const handleContentSizeChange = (width: number, height: number) => {
+    const added = height - contentHeight.current;
+    contentHeight.current = height;
+    sortable.onContentSizeChange(width, height);
+
+    if (keepPlace.current && added > 0) {
+      keepPlace.current = false;
+      listRef.current?.scrollToOffset({
+        offset: scrollY.current + added,
+        animated: false,
+      });
+    }
   };
 
   const updateExercise = (
@@ -296,7 +394,7 @@ export default function RoutineDetailsScreen() {
     }
 
     updateRoutine(
-      routine.id,
+      routine!.id,
       trimmedName,
       exercises.map(exercise => ({
         ...exercise,
@@ -313,238 +411,396 @@ export default function RoutineDetailsScreen() {
     });
   };
 
-  return (
-    <>
-      <View style={styles.container}>
-        <ScrollView
-          style={styles.scroll}
-          contentContainerStyle={[
-            styles.content,
-            {
-              paddingTop: insets.top + 10,
-              paddingBottom: insets.bottom + 112,
-            },
-          ]}
-          keyboardShouldPersistTaps="handled"
-        >
-          <View style={styles.topBar}>
-            <Pressable
-              hitSlop={10}
-              onPress={() => router.back()}
-              style={styles.backButton}
+  const renderExercise = ({
+    item: exercise,
+    index,
+  }: {
+    item: Exercise;
+    index: number;
+  }) => {
+    return (
+      <SortableItem
+        sortable={sortable}
+        index={index}
+        dragHandle
+        renderHoverContent={({ dimensions }) => {
+          console.log('[DRAG PREVIEW] Rendering:', exercise.name);
+
+          return (
+            <View
+              style={[
+                styles.exerciseRow,
+                styles.dragPreview,
+                dimensions ? { width: dimensions.width } : undefined,
+              ]}
             >
-              <Text style={styles.backText}>‹ BACK</Text>
-            </Pressable>
-            <Text style={styles.topLabel}>ROUTINE</Text>
-            <View style={styles.topSpacer} />
-          </View>
+              <View style={styles.dragHandle}>
+                <Text style={styles.dragHandleText}>⠿</Text>
+              </View>
 
-          <View style={styles.header}>
-            <TextInput
-              value={routineName}
-              onChangeText={setRoutineName}
-              placeholder="Routine name"
-              placeholderTextColor="#929B9C"
-              maxLength={30}
-              style={styles.titleInput}
-              selectTextOnFocus
-            />
-            <Text style={styles.summary}>
-              {exercises.length} {exercises.length === 1 ? 'EXERCISE' : 'EXERCISES'}
-              {'  ·  '}
-              {totalSets} {totalSets === 1 ? 'SET' : 'SETS'}
-            </Text>
-          </View>
+              <View style={styles.exerciseIndex}>
+                <Text style={styles.indexText}>
+                  {String(index + 1).padStart(2, '0')}
+                </Text>
+              </View>
 
-          <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>EXERCISES</Text>
-            <Text style={styles.sectionCount}>{exercises.length}</Text>
-          </View>
+              <View style={styles.exerciseFields}>
+                <Text style={styles.previewExerciseName}>
+                  {exercise.name}
+                </Text>
 
-          {exercises.length === 0 ? (
-            <Text style={styles.emptyText}>No exercises in this routine yet.</Text>
-          ) : (
-            <View style={styles.exerciseList}>
-              {exercises.map((exercise, index) => (
-                <View key={exercise.id} style={styles.exerciseRow}>
-                  <View style={styles.exerciseIndex}>
-                    <Text style={styles.indexText}>
-                      {String(index + 1).padStart(2, '0')}
+                <View style={styles.targetsRow}>
+                  <View style={styles.targetField}>
+                    <Text style={styles.targetLabel}>SETS</Text>
+                    <Text style={styles.previewTargetInput}>
+                      {exercise.targetSets}
                     </Text>
                   </View>
 
-                  <View style={styles.exerciseFields}>
-                    <TextInput
-                      value={exercise.name}
-                      onChangeText={value =>
-                        updateExercise(exercise.id, { name: value })
-                      }
-                      placeholder="Exercise name"
-                      placeholderTextColor="#929B9C"
-                      style={styles.exerciseNameInput}
-                      returnKeyType="done"
-                    />
+                  <View style={styles.targetDivider} />
 
-                    <View style={styles.targetsRow}>
-                      <View style={styles.targetField}>
-                        <Text style={styles.targetLabel}>SETS</Text>
-                        <TextInput
-                          style={styles.targetInput}
-                          keyboardType="number-pad"
-                          value={String(exercise.targetSets)}
-                          onChangeText={value =>
-                            updateExercise(exercise.id, {
-                              targetSets: value === '' ? 0 : Number(value),
-                            })
-                          }
-                        />
-                      </View>
-                      <View style={styles.targetDivider} />
-                      <View style={styles.targetField}>
-                        <Text style={styles.targetLabel}>REPS</Text>
-                        <TextInput
-                          style={styles.targetInput}
-                          value={exercise.targetReps}
-                          onChangeText={value =>
-                            updateExercise(exercise.id, {
-                              targetReps: value,
-                            })
-                          }
-                          placeholder="8-12"
-                          placeholderTextColor="#929B9C"
-                        />
-                      </View>
-                    </View>
-                  </View>
-
-                  <Pressable
-                    onPress={() => removeExercise(exercise.id)}
-                    hitSlop={10}
-                    style={styles.removeButton}
-                  >
-                    <Text style={styles.removeText}>×</Text>
-                  </Pressable>
-                </View>
-              ))}
-            </View>
-          )}
-
-          <Pressable
-            style={styles.addToggle}
-            onPress={() => setLibraryVisible(value => !value)}
-          >
-            <Text style={styles.addToggleText}>
-              {libraryVisible ? '−  HIDE EXERCISE LIBRARY' : '+  ADD EXERCISE'}
-            </Text>
-          </Pressable>
-
-          {libraryVisible && (
-            <View style={styles.addPanel}>
-              <TextInput
-                style={styles.searchInput}
-                value={searchQuery}
-                onChangeText={setSearchQuery}
-                placeholder="Search exercises"
-                placeholderTextColor="#929B9C"
-                autoCorrect={false}
-              />
-
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                keyboardShouldPersistTaps="handled"
-                contentContainerStyle={styles.categoryList}
-              >
-                {MUSCLE_GROUPS.map(group => {
-                  const active = selectedGroup === group;
-                  return (
-                    <Pressable
-                      key={group}
-                      onPress={() => setSelectedGroup(group)}
-                      style={[
-                        styles.categoryChip,
-                        active && styles.categoryChipActive,
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.categoryText,
-                          active && styles.categoryTextActive,
-                        ]}
-                      >
-                        {group}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
-
-              <Text style={styles.resultCount}>
-                {filteredExercises.length} EXERCISES
-              </Text>
-
-              {filteredExercises.length === 0 ? (
-                <Text style={styles.emptyText}>No matching exercises.</Text>
-              ) : (
-                <View style={styles.libraryResults}>
-                  {filteredExercises.map(exercise => (
-                    <Pressable
-                      key={exercise.name}
-                      style={styles.libraryRow}
-                      onPress={() => selectLibraryExercise(exercise.name)}
-                    >
-                      <View style={styles.libraryRowText}>
-                        <Text style={styles.libraryName}>{exercise.name}</Text>
-                        <Text style={styles.libraryGroup}>
-                          {exercise.muscleGroup.toUpperCase()}
-                        </Text>
-                      </View>
-                      <Text style={styles.selectText}>ADD +</Text>
-                    </Pressable>
-                  ))}
-                </View>
-              )}
-
-              <View style={styles.customArea}>
-                <Text style={styles.customHeading}>CUSTOM EXERCISE</Text>
-                <TextInput
-                  style={styles.searchInput}
-                  value={exerciseName}
-                  onChangeText={setExerciseName}
-                  placeholder="Exercise name"
-                  placeholderTextColor="#929B9C"
-                />
-                <View style={styles.customTargets}>
-                  <View style={styles.customTargetField}>
-                    <Text style={styles.targetLabel}>SETS</Text>
-                    <TextInput
-                      style={styles.customTargetInput}
-                      keyboardType="number-pad"
-                      value={sets}
-                      onChangeText={setSets}
-                    />
-                  </View>
-                  <View style={styles.customTargetField}>
+                  <View style={styles.targetField}>
                     <Text style={styles.targetLabel}>REPS</Text>
-                    <TextInput
-                      style={styles.customTargetInput}
-                      value={reps}
-                      onChangeText={setReps}
-                      placeholder="8-12"
-                      placeholderTextColor="#929B9C"
-                    />
+                    <Text style={styles.previewTargetInput}>
+                      {exercise.targetReps}
+                    </Text>
                   </View>
                 </View>
-                <Pressable
-                  style={styles.addCustomButton}
-                  onPress={handleAddExercise}
-                >
-                  <Text style={styles.addCustomText}>ADD CUSTOM EXERCISE</Text>
-                </Pressable>
+              </View>
+
+              <View style={styles.removeButton}>
+                <Text style={styles.removeText}>×</Text>
               </View>
             </View>
+          );
+        }}
+        hoverStyle={styles.dragHover}
+        hoverDraggingStyle={styles.dragHoverActive}
+        hoverDraggingWithReceiverStyle={styles.dragHoverActive}
+        hoverDraggingWithoutReceiverStyle={styles.dragHoverActive}
+      >
+        <View style={styles.exerciseRow}>
+          <DraxHandle style={styles.dragHandle}>
+            <Text style={styles.dragHandleText}>⠿</Text>
+          </DraxHandle>
+
+          <View style={styles.exerciseIndex}>
+            <Text style={styles.indexText}>
+              {String(index + 1).padStart(2, '0')}
+            </Text>
+          </View>
+
+          <View style={styles.exerciseFields}>
+            <TextInput
+              value={exercise.name}
+              onChangeText={value =>
+                updateExercise(exercise.id, { name: value })
+              }
+              placeholder="Exercise name"
+              placeholderTextColor="#929B9C"
+              style={styles.exerciseNameInput}
+              returnKeyType="done"
+            />
+
+            <View style={styles.targetsRow}>
+              <View style={styles.targetField}>
+                <Text style={styles.targetLabel}>SETS</Text>
+
+                <TextInput
+                  style={styles.targetInput}
+                  keyboardType="number-pad"
+                  value={String(exercise.targetSets)}
+                  onChangeText={value =>
+                    updateExercise(exercise.id, {
+                      targetSets: value === '' ? 0 : Number(value),
+                    })
+                  }
+                />
+              </View>
+
+              <View style={styles.targetDivider} />
+
+              <View style={styles.targetField}>
+                <Text style={styles.targetLabel}>REPS</Text>
+
+                <TextInput
+                  style={styles.targetInput}
+                  value={exercise.targetReps}
+                  onChangeText={value =>
+                    updateExercise(exercise.id, {
+                      targetReps: value,
+                    })
+                  }
+                  placeholder="8-12"
+                  placeholderTextColor="#929B9C"
+                />
+              </View>
+            </View>
+          </View>
+
+          <Pressable
+            onPress={() => removeExercise(exercise.id)}
+            hitSlop={10}
+            style={styles.removeButton}
+          >
+            <Text style={styles.removeText}>×</Text>
+          </Pressable>
+        </View>
+      </SortableItem>
+    );
+  };
+
+  const listHeader = (
+    <View>
+      <View style={styles.topBar}>
+        <Pressable
+          hitSlop={10}
+          onPress={handleExitAttempt}
+          style={styles.backButton}
+        >
+          <Text style={styles.backText}>‹ BACK</Text>
+        </Pressable>
+
+        <Text style={styles.topLabel}>ROUTINE</Text>
+
+        <View style={styles.topSpacer} />
+      </View>
+
+      <View style={styles.header}>
+        <TextInput
+          value={routineName}
+          onChangeText={setRoutineName}
+          placeholder="Routine name"
+          placeholderTextColor="#929B9C"
+          maxLength={30}
+          style={styles.titleInput}
+          selectTextOnFocus
+        />
+
+        <Text style={styles.summary}>
+          {exercises.length}{' '}
+          {exercises.length === 1 ? 'EXERCISE' : 'EXERCISES'}
+          {'  ·  '}
+          {totalSets} {totalSets === 1 ? 'SET' : 'SETS'}
+        </Text>
+      </View>
+
+      <View style={styles.sectionHeader}>
+        <Text style={styles.sectionTitle}>EXERCISES</Text>
+        <Text style={styles.sectionCount}>{exercises.length}</Text>
+      </View>
+    </View>
+  );
+
+  const listFooter = (
+    <View>
+      <Pressable
+        style={styles.addToggle}
+        onPress={() => setLibraryVisible(value => !value)}
+      >
+        <Text style={styles.addToggleText}>
+          {libraryVisible
+            ? '−  HIDE EXERCISE LIBRARY'
+            : '+  ADD EXERCISE'}
+        </Text>
+      </Pressable>
+
+      {libraryVisible && (
+        <View style={styles.addPanel}>
+          <TextInput
+            style={styles.searchInput}
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            placeholder="Search exercises"
+            placeholderTextColor="#929B9C"
+            autoCorrect={false}
+          />
+
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={styles.categoryList}
+          >
+            {MUSCLE_GROUPS.map(group => {
+              const active = selectedGroup === group;
+
+              return (
+                <Pressable
+                  key={group}
+                  onPress={() => setSelectedGroup(group)}
+                  style={[
+                    styles.categoryChip,
+                    active && styles.categoryChipActive,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.categoryText,
+                      active && styles.categoryTextActive,
+                    ]}
+                  >
+                    {group}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+
+          <Text style={styles.resultCount}>
+            {filteredExercises.length} EXERCISES
+          </Text>
+
+          {filteredExercises.length === 0 ? (
+            <Text style={styles.emptyText}>
+              No matching exercises.
+            </Text>
+          ) : (
+            <ScrollView
+              style={styles.libraryResults}
+              nestedScrollEnabled
+              keyboardShouldPersistTaps="handled"
+            >
+              {filteredExercises.map(exercise => {
+                const added = exercises.some(
+                  item =>
+                    normalizeExerciseName(item.name) ===
+                    normalizeExerciseName(exercise.name)
+                );
+
+                return (
+                <Pressable
+                  key={exercise.name}
+                  disabled={added}
+                  style={({ pressed }) => [
+                    styles.libraryRow,
+                    pressed && styles.libraryRowPressed,
+                  ]}
+                  onPress={() => addLibraryExercise(exercise.name)}
+                >
+                  <View style={styles.libraryRowText}>
+                    <Text style={styles.libraryName}>
+                      {exercise.name}
+                    </Text>
+
+                    <Text style={styles.libraryGroup}>
+                      {exercise.muscleGroup.toUpperCase()}
+                    </Text>
+                  </View>
+
+                  <Text style={[styles.selectText, added && styles.addedText]}>
+                    {added ? 'ADDED ✓' : 'ADD +'}
+                  </Text>
+                </Pressable>
+                );
+              })}
+            </ScrollView>
           )}
-        </ScrollView>
+
+          <View style={styles.customArea}>
+            <Text style={styles.customHeading}>
+              CUSTOM EXERCISE
+            </Text>
+
+            <TextInput
+              style={styles.searchInput}
+              value={exerciseName}
+              onChangeText={setExerciseName}
+              placeholder="Exercise name"
+              placeholderTextColor="#929B9C"
+            />
+
+            <View style={styles.customTargets}>
+              <View style={styles.customTargetField}>
+                <Text style={styles.targetLabel}>SETS</Text>
+
+                <TextInput
+                  style={styles.customTargetInput}
+                  keyboardType="number-pad"
+                  value={sets}
+                  onChangeText={setSets}
+                />
+              </View>
+
+              <View style={styles.customTargetField}>
+                <Text style={styles.targetLabel}>REPS</Text>
+
+                <TextInput
+                  style={styles.customTargetInput}
+                  value={reps}
+                  onChangeText={setReps}
+                  placeholder="8-12"
+                  placeholderTextColor="#929B9C"
+                />
+              </View>
+            </View>
+
+            <Pressable
+              style={styles.addCustomButton}
+              onPress={handleAddExercise}
+            >
+              <Text style={styles.addCustomText}>
+                ADD CUSTOM EXERCISE
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      )}
+    </View>
+  );
+
+  if (!routine) {
+    return (
+      <View style={[styles.container, styles.notFound]}>
+        <Text style={styles.notFoundTitle}>Routine not found</Text>
+        <Pressable onPress={() => router.back()}>
+          <Text style={styles.backText}>GO BACK</Text>
+        </Pressable>
+      </View>
+    );
+  }
+
+  return (
+    <>
+      {/* Blocks the iOS swipe-back gesture while there are unsaved changes */}
+      <Stack.Screen options={{ gestureEnabled: !hasUnsavedChanges }} />
+
+      <View style={styles.container}>
+        <SortableContainer
+          sortable={sortable}
+          scrollRef={listRef}
+          style={{ flex: 1 }}
+        >
+          <FlatList
+            ref={listRef}
+            style={styles.scroll}
+            contentContainerStyle={[
+              styles.content,
+              {
+                paddingTop: insets.top + 10,
+                paddingBottom: 24,
+              },
+            ]}
+            data={sortable.data}
+            keyExtractor={sortable.stableKeyExtractor}
+            renderItem={renderExercise}
+            onScroll={event => {
+              scrollY.current = event.nativeEvent.contentOffset.y;
+              sortable.onScroll(event);
+            }}
+            scrollEventThrottle={16}
+            onContentSizeChange={handleContentSizeChange}
+            ListHeaderComponent={listHeader}
+            ListFooterComponent={listFooter}
+            ListEmptyComponent={
+              <Text style={styles.emptyText}>
+                No exercises in this routine yet.
+              </Text>
+            }
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          />
+        </SortableContainer>
 
         <View
           style={[
@@ -584,6 +840,21 @@ const styles = StyleSheet.create({
   },
   scroll: {
     flex: 1,
+  },
+  dragPreview: {
+    backgroundColor: '#293233',
+    borderRadius: 6,
+    borderBottomWidth: 0,
+    paddingHorizontal: 10,
+    opacity: 1,
+    shadowColor: '#000000',
+    shadowOpacity: 0.3,
+    shadowRadius: 10,
+    shadowOffset: {
+      width: 0,
+      height: 5,
+    },
+    elevation: 12,
   },
   content: {
     paddingHorizontal: 22,
@@ -658,10 +929,6 @@ const styles = StyleSheet.create({
     paddingVertical: 18,
     fontFamily: 'Roboto',
   },
-  exerciseList: {
-    borderTopWidth: 1,
-    borderTopColor: '#394344',
-  },
   exerciseRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
@@ -669,6 +936,19 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: '#394344',
     gap: 12,
+  },
+  dragHandle: {
+    width: 22,
+    minHeight: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: -5,
+  },
+  dragHandleText: {
+    color: '#929B9C',
+    fontSize: 22,
+    fontWeight: '400',
+    fontFamily: 'Roboto',
   },
   exerciseIndex: {
     width: 30,
@@ -695,6 +975,12 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     padding: 0,
     minHeight: 25,
+    fontFamily: 'Roboto',
+  },
+  previewExerciseName: {
+    color: '#F2F4F4',
+    fontSize: 15,
+    fontWeight: 'bold',
     fontFamily: 'Roboto',
   },
   targetsRow: {
@@ -726,6 +1012,17 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     fontFamily: 'Roboto',
   },
+  previewTargetInput: {
+    minWidth: 40,
+    color: '#D5DADA',
+    fontSize: 12,
+    paddingVertical: 3,
+    paddingHorizontal: 6,
+    backgroundColor: '#202829',
+    borderRadius: 3,
+    textAlign: 'center',
+    fontFamily: 'Roboto',
+  },
   targetDivider: {
     width: 1,
     height: 15,
@@ -743,6 +1040,26 @@ const styles = StyleSheet.create({
     lineHeight: 25,
     fontWeight: '300',
   },
+
+  dragHover: {
+    backgroundColor: '#293233',
+    borderRadius: 5,
+    opacity: 1,
+  },
+  dragHoverActive: {
+    backgroundColor: '#293233',
+    opacity: 1,
+    borderRadius: 5,
+    shadowColor: '#000000',
+    shadowOpacity: 0.3,
+    shadowRadius: 10,
+    shadowOffset: {
+      width: 0,
+      height: 5,
+    },
+    elevation: 8,
+  },
+
   addToggle: {
     paddingVertical: 18,
     borderBottomWidth: 1,
@@ -824,6 +1141,12 @@ const styles = StyleSheet.create({
     letterSpacing: 0.8,
     marginTop: 3,
     fontFamily: 'Roboto',
+  },
+  libraryRowPressed: {
+    opacity: 0.5,
+  },
+  addedText: {
+    color: '#929B9C',
   },
   selectText: {
     color: '#EF4444',

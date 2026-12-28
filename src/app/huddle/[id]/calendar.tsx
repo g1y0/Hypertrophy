@@ -489,7 +489,6 @@ export default function HuddleCalendarScreen() {
         </Pressable>
 
         <View style={styles.header}>
-          <Text style={styles.eyebrow}>HUDDLE</Text>
           <Text style={styles.title}>Huddle Calendar</Text>
           <Text style={styles.subtitle}>
             See the training schedules and daily statuses of your ka-huddles.
@@ -908,13 +907,6 @@ const styles = StyleSheet.create({
   header: {
     marginTop: 25,
     marginBottom: 25,
-  },
-  eyebrow: {
-    color: RED,
-    fontSize: 9,
-    fontWeight: '800',
-    letterSpacing: 1.5,
-    fontFamily: 'Roboto',
   },
   title: {
     color: '#F2F4F4',

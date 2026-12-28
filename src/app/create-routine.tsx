@@ -1,5 +1,5 @@
 import { useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { ComponentRef, useCallback, useRef, useState } from 'react';
 import {
   BackHandler,
   KeyboardAvoidingView,
@@ -106,6 +106,11 @@ export default function CreateRoutineScreen() {
   const router = useRouter();
   const { addRoutine } = useWorkouts();
 
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const scrollY = useRef(0);
+  const contentHeight = useRef(0);
+  const keepPlace = useRef(false);
+
   const [name, setName] = useState('');
   const [exercises, setExercises] = useState<Exercise[]>([]);
   const [exerciseName, setExerciseName] = useState('');
@@ -167,9 +172,34 @@ export default function CreateRoutineScreen() {
     return matchesGroup && matchesSearch;
   });
 
-  const selectLibraryExercise = (selectedExerciseName: string) => {
-    setExerciseName(selectedExerciseName);
-    setLibraryVisible(false);
+  const addLibraryExercise = (selectedExerciseName: string) => {
+    const setCount = Number(sets);
+
+    const newExercise: Exercise = {
+      id: `${Date.now()}-${Math.random()}`,
+      name: selectedExerciseName,
+      // Uses the SETS and REPS fields, or 3 x 10 if they are empty or invalid.
+      targetSets: Number.isInteger(setCount) && setCount > 0 ? setCount : 3,
+      targetReps: reps.trim() || '10',
+    };
+
+    keepPlace.current = true;
+    setExercises(current => [...current, newExercise]);
+  };
+
+  // New rows appear above the library, so scroll by the same amount
+  // to keep the library where it is on screen.
+  const handleContentSizeChange = (width: number, height: number) => {
+    const added = height - contentHeight.current;
+    contentHeight.current = height;
+
+    if (keepPlace.current && added > 0) {
+      keepPlace.current = false;
+      scrollRef.current?.scrollTo({
+        y: scrollY.current + added,
+        animated: false,
+      });
+    }
   };
 
   const handleAddExercise = () => {
@@ -246,6 +276,12 @@ export default function CreateRoutineScreen() {
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
       <ScrollView
+        ref={scrollRef}
+        onScroll={event => {
+          scrollY.current = event.nativeEvent.contentOffset.y;
+        }}
+        scrollEventThrottle={16}
+        onContentSizeChange={handleContentSizeChange}
         style={styles.container}
         contentContainerStyle={[
           styles.content,
@@ -361,19 +397,33 @@ export default function CreateRoutineScreen() {
                   keyboardShouldPersistTaps="handled"
                   showsVerticalScrollIndicator
                 >
-                  {filteredExercises.map(exercise => (
+                  {filteredExercises.map(exercise => {
+                    const added = exercises.some(
+                      item =>
+                        item.name.trim().toLowerCase() ===
+                        exercise.name.toLowerCase()
+                    );
+
+                    return (
                     <Pressable
                       key={exercise.name}
-                      style={styles.libraryItem}
-                      onPress={() => selectLibraryExercise(exercise.name)}
+                      disabled={added}
+                      style={({ pressed }) => [
+                        styles.libraryItem,
+                        pressed && styles.libraryItemPressed,
+                      ]}
+                      onPress={() => addLibraryExercise(exercise.name)}
                     >
                       <View style={styles.libraryItemText}>
                         <Text style={styles.libraryExerciseName}>{exercise.name}</Text>
                         <Text style={styles.libraryMuscleGroup}>{exercise.muscleGroup.toUpperCase()}</Text>
                       </View>
-                      <Text style={styles.selectText}>ADD</Text>
+                      <Text style={[styles.selectText, added && styles.addedText]}>
+                        {added ? 'ADDED ✓' : 'ADD +'}
+                      </Text>
                     </Pressable>
-                  ))}
+                    );
+                  })}
                 </ScrollView>
               )}
             </View>
@@ -505,6 +555,8 @@ const styles = StyleSheet.create({
     borderTopColor: '#394344', paddingVertical: 8, gap: 8,
   },
   libraryItemText: { flex: 1 },
+  libraryItemPressed: { opacity: 0.5 },
+  addedText: { color: '#929B9C' },
   libraryExerciseName: { color: '#F2F4F4', fontSize: 12, fontFamily: 'Roboto' },
   libraryMuscleGroup: { color: '#929B9C', fontSize: 9, marginTop: 3, fontFamily: 'Roboto' },
   selectText: { color: '#EF4444', fontSize: 9, fontWeight: 'bold', fontFamily: 'Roboto' },
