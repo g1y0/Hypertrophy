@@ -1,8 +1,8 @@
-
 import { Ionicons } from '@expo/vector-icons';
+import { useAudioPlayer } from 'expo-audio';
 import { BlurView } from 'expo-blur';
 import { Tabs, useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import {
   Pressable,
@@ -25,6 +25,45 @@ export default function TabLayout() {
 
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
+  // Load the custom rest timer completion sound.
+  const restTimerPlayer = useAudioPlayer(
+    require('../../../assets/sounds/rest_complete.wav')
+  );
+
+  // Track whether the timer was previously running.
+  const wasRestTimerRunning = useRef(restTimer.running);
+
+  // Play the sound once when a running rest timer reaches zero.
+  useEffect(() => {
+    const timerJustFinished =
+      wasRestTimerRunning.current &&
+      !restTimer.running &&
+      restTimer.remainingSeconds === 0;
+
+    wasRestTimerRunning.current = restTimer.running;
+
+    if (timerJustFinished) {
+      const playSound = async () => {
+        try {
+          await restTimerPlayer.seekTo(0);
+          restTimerPlayer.play();
+        } catch (error) {
+          console.error(
+            'Failed to play rest timer completion sound:',
+            error
+          );
+        }
+      };
+
+      void playSound();
+    }
+  }, [
+    restTimer.running,
+    restTimer.remainingSeconds,
+    restTimerPlayer,
+  ]);
+
+  // Active workout elapsed time.
   useEffect(() => {
     if (!activeWorkout) {
       setElapsedSeconds(0);
@@ -33,7 +72,10 @@ export default function TabLayout() {
 
     const updateTimer = () => {
       setElapsedSeconds(
-        Math.max(0, Math.floor((Date.now() - activeWorkout.startedAt) / 1000))
+        Math.max(
+          0,
+          Math.floor((Date.now() - activeWorkout.startedAt) / 1000)
+        )
       );
     };
 
@@ -80,6 +122,7 @@ export default function TabLayout() {
   }, [
     restTimer.running,
     restTimer.endTime,
+    restTimer.remainingSeconds,
     updateRestTimer,
   ]);
 
@@ -100,7 +143,8 @@ export default function TabLayout() {
     return `${String(minutes).padStart(2, '0')}:${String(remainingSeconds).padStart(2, '0')}`;
   };
 
-  const showRestTimer = restTimer.active && restTimer.remainingSeconds > 0;
+  const showRestTimer =
+    restTimer.active && restTimer.remainingSeconds > 0;
 
   return (
     <View style={styles.container}>
@@ -195,7 +239,6 @@ export default function TabLayout() {
         />
       </Tabs>
 
-
       {showRestTimer && (
         <Pressable
           style={({ pressed }) => [
@@ -215,6 +258,7 @@ export default function TabLayout() {
             <Text style={styles.workoutLabel}>
               {restTimer.running ? 'REST TIMER' : 'REST TIMER PAUSED'}
             </Text>
+
             <Text style={styles.workoutName}>
               {restTimer.running ? 'Rest in progress' : 'Timer paused'}
             </Text>
@@ -249,6 +293,7 @@ export default function TabLayout() {
             <Text style={styles.workoutLabel}>
               WORKOUT IN PROGRESS
             </Text>
+
             <Text style={styles.workoutName} numberOfLines={1}>
               {activeWorkout.routineName}
             </Text>

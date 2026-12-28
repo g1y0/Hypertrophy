@@ -1,10 +1,16 @@
-
+import { Ionicons } from '@expo/vector-icons';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Clipboard from 'expo-clipboard';
+import { Image } from 'expo-image';
 import { Link, useRouter } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import {
   ActivityIndicator,
-  Image,
   Modal,
   Pressable,
   ScrollView,
@@ -13,6 +19,8 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
 import { supabase } from '../../../lib/supabase';
 import CustomAlert from '../../components/CustomAlert';
 import { useAuth } from '../../context/AuthContext';
@@ -37,6 +45,7 @@ type Notification = {
 export default function HuddleScreen() {
   const router = useRouter();
   const { user, loading } = useAuth();
+  const insets = useSafeAreaInsets();
 
   const [modalType, setModalType] = useState<'create' | 'join' | null>(null);
   const [huddleName, setHuddleName] = useState('');
@@ -45,6 +54,11 @@ export default function HuddleScreen() {
   const [huddles, setHuddles] = useState<Huddle[]>([]);
   const [huddlePhotoUrls, setHuddlePhotoUrls] = useState<Record<string, string>>({});
   const [loadingHuddles, setLoadingHuddles] = useState(false);
+  const [hasInitialHuddles, setHasInitialHuddles] = useState(false);
+
+  const hasInitialHuddlesRef = useRef(false);
+  const fetchRequestRef = useRef(0);
+
   const [creating, setCreating] = useState(false);
   const [joining, setJoining] = useState(false);
 
@@ -57,10 +71,15 @@ export default function HuddleScreen() {
     []
   );
 
+  // Fetch the latest Huddles from Supabase and update the local cache.
   const fetchHuddles = useCallback(async () => {
     if (!user) return;
 
-    setLoadingHuddles(true);
+    const requestId = ++fetchRequestRef.current;
+
+    if (!hasInitialHuddlesRef.current) {
+      setLoadingHuddles(true);
+    }
 
     try {
       const { data, error } = await supabase
@@ -70,12 +89,24 @@ export default function HuddleScreen() {
 
       if (error) throw error;
 
+      if (requestId !== fetchRequestRef.current) return;
+
       const fetchedHuddles = (data ?? []) as Huddle[];
 
       setHuddles(fetchedHuddles);
 
+      try {
+        await AsyncStorage.setItem(
+          `@hypertrophy_huddles_${user.id}`,
+          JSON.stringify(fetchedHuddles)
+        );
+      } catch (cacheError) {
+        console.error('Failed to cache Huddles:', cacheError);
+      }
+
+      // Generate fresh signed photo URLs.
       const photoEntries = await Promise.all(
-        fetchedHuddles.map(async (huddle) => {
+        fetchedHuddles.map(async huddle => {
           if (!huddle.photo_path) {
             return [huddle.id, ''] as const;
           }
@@ -98,21 +129,83 @@ export default function HuddleScreen() {
         })
       );
 
+      if (requestId !== fetchRequestRef.current) return;
+
       setHuddlePhotoUrls(Object.fromEntries(photoEntries));
     } catch (error) {
+      if (requestId !== fetchRequestRef.current) return;
+
       const message =
-        error instanceof Error ? error.message : 'Something went wrong.';
+        error instanceof Error
+          ? error.message
+          : 'Something went wrong.';
 
       console.error('Fetch Huddles error:', message);
       showAlert('Unable to Load Huddles', message);
     } finally {
-      setLoadingHuddles(false);
+      if (requestId === fetchRequestRef.current) {
+        hasInitialHuddlesRef.current = true;
+        setHasInitialHuddles(true);
+        setLoadingHuddles(false);
+      }
     }
   }, [user, showAlert]);
 
+  // Load cached Huddles first, then refresh from Supabase.
   useEffect(() => {
-    void fetchHuddles();
-  }, [fetchHuddles]);
+    let mounted = true;
+
+    const loadCachedHuddles = async () => {
+      if (!user) {
+        hasInitialHuddlesRef.current = false;
+        setHasInitialHuddles(false);
+        setHuddles([]);
+        setHuddlePhotoUrls({});
+        setLoadingHuddles(false);
+        return;
+      }
+
+      hasInitialHuddlesRef.current = false;
+      setHasInitialHuddles(false);
+      setLoadingHuddles(true);
+
+      setHuddles([]);
+      setHuddlePhotoUrls({});
+
+      try {
+        const cachedData = await AsyncStorage.getItem(
+          `@hypertrophy_huddles_${user.id}`
+        );
+
+        if (!mounted) return;
+
+        if (cachedData) {
+          const parsedData = JSON.parse(cachedData);
+
+          if (Array.isArray(parsedData)) {
+            setHuddles(parsedData);
+          }
+        }
+      } catch (error) {
+        console.error('Failed to load cached Huddles:', error);
+      }
+
+      if (!mounted) return;
+
+      hasInitialHuddlesRef.current = true;
+      setHasInitialHuddles(true);
+      setLoadingHuddles(false);
+
+      void fetchHuddles();
+    };
+
+    void loadCachedHuddles();
+
+    return () => {
+      mounted = false;
+      fetchRequestRef.current += 1;
+    };
+  }, [user?.id, fetchHuddles]);
 
   const resetModal = () => {
     setModalType(null);
@@ -249,33 +342,37 @@ export default function HuddleScreen() {
   if (!user) {
     return (
       <View style={styles.container}>
-        <View style={styles.header}>
-          <Text style={styles.title}>Huddle</Text>
-          <Text style={styles.subtitle}>
-            Train together to be the best version of yourselves.
-          </Text>
-        </View>
-
-        <View style={styles.emptyCard}>
-          <View style={styles.emptyIcon}>
-            <Text style={styles.emptyIconText}>+</Text>
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={[
+            styles.content,
+            {
+              paddingTop: insets.top + 30,
+              paddingBottom: insets.bottom + 30,
+            },
+          ]}
+        >
+          <View style={styles.header}>
+            <Text style={styles.title}>Huddle</Text>
           </View>
 
-          <Text style={styles.emptyTitle}>Join the community</Text>
+          <View style={styles.emptyCard}>
+            <Text style={styles.emptyTitle}>Join the community</Text>
 
-          <Text style={styles.emptyDescription}>
-            Create an account or log in to create Huddles and connect with
-            friends.
-          </Text>
+            <Text style={styles.emptyDescription}>
+              Create an account or log in to create Huddles and connect with
+              friends.
+            </Text>
 
-          <Link href="/auth/signup" style={styles.authButton}>
-            CREATE ACCOUNT
-          </Link>
+            <Link href="/auth/signup" style={styles.authButton}>
+              CREATE ACCOUNT
+            </Link>
 
-          <Link href="/auth/login" style={styles.authLink}>
-            ALREADY HAVE AN ACCOUNT? LOG IN
-          </Link>
-        </View>
+            <Link href="/auth/login" style={styles.authLink}>
+              ALREADY HAVE AN ACCOUNT? LOG IN
+            </Link>
+          </View>
+        </ScrollView>
 
         <CustomAlert
           visible={notification !== null}
@@ -290,14 +387,22 @@ export default function HuddleScreen() {
 
   return (
     <View style={styles.container}>
-      <ScrollView showsVerticalScrollIndicator={false}>
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={[
+          styles.content,
+          {
+            paddingTop: insets.top + 30,
+            paddingBottom: insets.bottom + 30,
+          },
+        ]}
+      >
+        {/* HEADER */}
         <View style={styles.header}>
           <Text style={styles.title}>Huddle</Text>
-          <Text style={styles.subtitle}>
-            Train together to be the best version of yourselves.
-          </Text>
         </View>
 
+        {/* HUDDLE ACTIONS */}
         <View style={styles.actionContainer}>
           <Pressable
             style={({ pressed }) => [
@@ -306,10 +411,16 @@ export default function HuddleScreen() {
             ]}
             onPress={() => setModalType('create')}
           >
-            <Text style={styles.primaryButtonText}>+ CREATE HUDDLE</Text>
-            <Text style={styles.buttonDescription}>
-              Start a private group with friends
-            </Text>
+            <View style={styles.actionButtonContent}>
+              <View style={styles.actionTextContainer}>
+                <Text style={styles.primaryButtonText}>CREATE HUDDLE</Text>
+                <Text style={styles.buttonDescription}>
+                  Start a private group with friends
+                </Text>
+              </View>
+
+              <Ionicons name="add" size={21} color="#FFFFFF" />
+            </View>
           </Pressable>
 
           <Pressable
@@ -319,33 +430,43 @@ export default function HuddleScreen() {
             ]}
             onPress={() => setModalType('join')}
           >
-            <Text style={styles.secondaryButtonText}>JOIN HUDDLE</Text>
-            <Text style={styles.buttonDescription}>
-              Enter an invite code to join a group
-            </Text>
+            <View style={styles.actionButtonContent}>
+              <View style={styles.actionTextContainer}>
+                <Text style={styles.secondaryButtonText}>JOIN HUDDLE</Text>
+                <Text style={styles.buttonDescription}>
+                  Enter an invite code to join a group
+                </Text>
+              </View>
+
+              <Ionicons name="arrow-forward" size={18} color="#B7C0C0" />
+            </View>
           </Pressable>
         </View>
 
+        {/* YOUR HUDDLES */}
         <View style={styles.section}>
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>YOUR HUDDLES</Text>
 
-            <Pressable onPress={fetchHuddles}>
+            <Pressable
+              style={({ pressed }) => [
+                styles.refreshButton,
+                pressed && styles.pressed,
+              ]}
+              onPress={fetchHuddles}
+            >
               <Text style={styles.refreshText}>REFRESH</Text>
+              <Ionicons name="refresh" size={12} color={RED} />
             </Pressable>
           </View>
 
-          {loadingHuddles ? (
+          {loadingHuddles && !hasInitialHuddles ? (
             <View style={styles.loadingCard}>
               <ActivityIndicator color={RED} />
             </View>
           ) : huddles.length === 0 ? (
             <View style={styles.emptyCard}>
-              <View style={styles.emptyIcon}>
-                <Text style={styles.emptyIconText}>+</Text>
-              </View>
-
-              <Text style={styles.emptyTitle}>No huddles yet</Text>
+              <Text style={styles.emptyTitle}>No Huddles yet</Text>
 
               <Text style={styles.emptyDescription}>
                 Create a Huddle or join your friends using an invite code.
@@ -355,13 +476,16 @@ export default function HuddleScreen() {
             <View style={styles.huddleList}>
               {huddles.map((huddle) => (
                 <View key={huddle.id} style={styles.huddleCard}>
+                  {/* HUDDLE INFORMATION */}
                   <View style={styles.huddleTop}>
                     <View style={styles.huddleIcon}>
                       {huddlePhotoUrls[huddle.id] ? (
                         <Image
                           source={{ uri: huddlePhotoUrls[huddle.id] }}
                           style={styles.huddleImage}
-                          resizeMode="cover"
+                          contentFit="cover"
+                          cachePolicy="memory-disk"
+                          transition={150}
                         />
                       ) : (
                         <Text style={styles.huddleIconText}>
@@ -371,15 +495,25 @@ export default function HuddleScreen() {
                     </View>
 
                     <View style={styles.huddleInfo}>
-                      <Text style={styles.huddleName}>{huddle.name}</Text>
+                      <Text style={styles.huddleName}>
+                        {huddle.name}
+                      </Text>
+
                       <Text style={styles.huddleRole}>
                         {huddle.owner_id === user.id ? 'OWNER' : 'MEMBER'}
                       </Text>
                     </View>
+
+                    <Ionicons
+                      name="people-outline"
+                      size={18}
+                      color="#758081"
+                    />
                   </View>
 
+                  {/* INVITE CODE */}
                   <View style={styles.inviteCodeContainer}>
-                    <View style={{ flex: 1 }}>
+                    <View style={styles.inviteInfo}>
                       <Text style={styles.inviteLabel}>INVITE CODE</Text>
                       <Text style={styles.inviteCode}>
                         {huddle.invite_code}
@@ -393,10 +527,16 @@ export default function HuddleScreen() {
                       ]}
                       onPress={() => copyInviteCode(huddle.invite_code)}
                     >
-                      <Text style={styles.copyButtonText}>COPY CODE</Text>
+                      <Ionicons
+                        name="copy-outline"
+                        size={14}
+                        color="#FFFFFF"
+                      />
+                      <Text style={styles.copyButtonText}>COPY</Text>
                     </Pressable>
                   </View>
 
+                  {/* VIEW HUDDLE */}
                   <Pressable
                     style={({ pressed }) => [
                       styles.viewHuddleButton,
@@ -412,14 +552,27 @@ export default function HuddleScreen() {
                     <Text style={styles.viewHuddleButtonText}>
                       VIEW HUDDLE
                     </Text>
+
+                    <Ionicons
+                      name="arrow-forward"
+                      size={15}
+                      color="#F2F4F4"
+                    />
                   </Pressable>
                 </View>
               ))}
             </View>
           )}
         </View>
+
+        {/* FOOTER */}
+        <View style={styles.footer}>
+          <Text style={styles.footerTitle}>HYPERTROPHY</Text>
+          <Text style={styles.footerSubtitle}>WORKOUT TRACKER</Text>
+        </View>
       </ScrollView>
 
+      {/* CREATE / JOIN MODAL */}
       <Modal
         visible={modalType !== null}
         transparent
@@ -443,7 +596,8 @@ export default function HuddleScreen() {
               placeholder={
                 modalType === 'create' ? 'Huddle name' : 'Invite code'
               }
-              placeholderTextColor="#858D8E"
+              placeholderTextColor="#758081"
+              selectionColor={RED}
               value={modalType === 'create' ? huddleName : inviteCode}
               onChangeText={
                 modalType === 'create'
@@ -489,6 +643,7 @@ export default function HuddleScreen() {
         </View>
       </Modal>
 
+      {/* ALERT */}
       <CustomAlert
         visible={notification !== null}
         title={notification?.title ?? ''}
@@ -504,56 +659,71 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#202829',
+  },
+  content: {
     paddingHorizontal: 20,
-    paddingTop: 28,
   },
   centered: {
     justifyContent: 'center',
     alignItems: 'center',
   },
+
+  // HEADER
   header: {
-    paddingTop: 57,
-    marginBottom: 28,
+    marginTop: 25,
+    marginBottom: 30,
   },
   title: {
     color: '#F2F4F4',
+    marginTop: 10,
     fontSize: 31,
-    fontWeight: '400',
+    fontWeight: '700',
     fontFamily: 'Roboto',
   },
-  subtitle: {
-    color: '#929B9C',
-    fontSize: 12,
-    marginTop: 5,
-    fontFamily: 'Roboto',
-  },
+
+  // ACTION BUTTONS
   actionContainer: {
-    gap: 12,
+    gap: 11,
+  },
+  actionButtonContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  actionTextContainer: {
+    flex: 1,
+    paddingRight: 12,
   },
   primaryButton: {
+    minHeight: 76,
     backgroundColor: RED,
-    borderRadius: 12,
-    padding: 18,
+    borderRadius: 11,
+    paddingHorizontal: 16,
+    paddingVertical: 15,
+    justifyContent: 'center',
   },
   primaryButtonText: {
     color: '#FFFFFF',
-    fontSize: 14,
+    fontSize: 12,
     fontWeight: '800',
-    letterSpacing: 1,
+    letterSpacing: 0.9,
     fontFamily: 'Roboto',
   },
   secondaryButton: {
+    minHeight: 76,
     backgroundColor: '#293233',
     borderWidth: 1,
     borderColor: '#465051',
-    borderRadius: 12,
-    padding: 18,
+    borderRadius: 11,
+    paddingHorizontal: 16,
+    paddingVertical: 15,
+    justifyContent: 'center',
   },
   secondaryButtonText: {
     color: '#F2F4F4',
-    fontSize: 14,
+    fontSize: 12,
     fontWeight: '800',
-    letterSpacing: 1,
+    letterSpacing: 0.9,
     fontFamily: 'Roboto',
   },
   buttonDescription: {
@@ -562,9 +732,11 @@ const styles = StyleSheet.create({
     marginTop: 6,
     fontFamily: 'Roboto',
   },
+
+  // HUDDLE SECTION
   section: {
-    marginTop: 32,
-    marginBottom: 35,
+    marginTop: 30,
+    marginBottom: 15,
   },
   sectionHeader: {
     flexDirection: 'row',
@@ -574,62 +746,27 @@ const styles = StyleSheet.create({
   },
   sectionTitle: {
     color: '#B7C0C0',
-    fontSize: 11,
-    fontWeight: '700',
+    fontSize: 10,
+    fontWeight: '800',
     letterSpacing: 1.5,
     fontFamily: 'Roboto',
   },
+  refreshButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 6,
+    paddingLeft: 8,
+  },
   refreshText: {
     color: RED,
-    fontSize: 10,
-    fontWeight: '700',
+    fontSize: 9,
+    fontWeight: '800',
     letterSpacing: 0.8,
     fontFamily: 'Roboto',
   },
-  emptyCard: {
-    backgroundColor: '#293233',
-    borderWidth: 1,
-    borderColor: '#465051',
-    borderRadius: 12,
-    padding: 25,
-    alignItems: 'center',
-  },
-  emptyIcon: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: '#354041',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 13,
-  },
-  emptyIconText: {
-    color: RED,
-    fontSize: 25,
-    fontWeight: '400',
-  },
-  emptyTitle: {
-    color: '#F2F4F4',
-    fontSize: 15,
-    fontWeight: '700',
-    fontFamily: 'Roboto',
-  },
-  emptyDescription: {
-    color: '#929B9C',
-    fontSize: 11,
-    textAlign: 'center',
-    lineHeight: 17,
-    marginTop: 7,
-    fontFamily: 'Roboto',
-  },
-  loadingCard: {
-    backgroundColor: '#293233',
-    borderWidth: 1,
-    borderColor: '#465051',
-    borderRadius: 12,
-    padding: 30,
-    alignItems: 'center',
-  },
+
+  // HUDDLE CARDS
   huddleList: {
     gap: 12,
   },
@@ -637,16 +774,16 @@ const styles = StyleSheet.create({
     backgroundColor: '#293233',
     borderWidth: 1,
     borderColor: '#465051',
-    borderRadius: 12,
-    padding: 17,
+    borderRadius: 13,
+    padding: 15,
   },
   huddleTop: {
     flexDirection: 'row',
     alignItems: 'center',
   },
   huddleIcon: {
-    width: 42,
-    height: 42,
+    width: 43,
+    height: 43,
     borderRadius: 11,
     backgroundColor: '#354041',
     justifyContent: 'center',
@@ -663,31 +800,40 @@ const styles = StyleSheet.create({
     color: RED,
     fontSize: 18,
     fontWeight: '800',
+    fontFamily: 'Roboto',
   },
   huddleInfo: {
     flex: 1,
   },
   huddleName: {
     color: '#F2F4F4',
-    fontSize: 14,
-    fontWeight: '700',
+    fontSize: 15,
+    fontWeight: '800',
     fontFamily: 'Roboto',
   },
   huddleRole: {
     color: RED,
     fontSize: 9,
     fontWeight: '800',
-    letterSpacing: 1,
+    letterSpacing: 0.9,
     marginTop: 5,
     fontFamily: 'Roboto',
   },
+
+  // INVITE CODE
   inviteCodeContainer: {
     backgroundColor: '#202829',
-    borderRadius: 8,
-    padding: 12,
-    marginTop: 16,
+    borderWidth: 1,
+    borderColor: '#3B4647',
+    borderRadius: 9,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    marginTop: 15,
     flexDirection: 'row',
     alignItems: 'center',
+  },
+  inviteInfo: {
+    flex: 1,
   },
   inviteLabel: {
     color: '#929B9C',
@@ -698,42 +844,82 @@ const styles = StyleSheet.create({
   },
   inviteCode: {
     color: '#F2F4F4',
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '800',
-    letterSpacing: 2,
+    letterSpacing: 1.7,
     marginTop: 5,
     fontFamily: 'Roboto',
   },
   copyButton: {
     backgroundColor: RED,
-    paddingHorizontal: 13,
-    paddingVertical: 10,
+    paddingHorizontal: 11,
+    paddingVertical: 9,
     borderRadius: 7,
     marginLeft: 10,
-    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   copyButtonText: {
     color: '#FFFFFF',
     fontSize: 9,
     fontWeight: '800',
-    letterSpacing: 0.7,
+    letterSpacing: 0.6,
     fontFamily: 'Roboto',
   },
+
+  // VIEW BUTTON
   viewHuddleButton: {
-    borderWidth: 1,
-    borderColor: '#465051',
+    backgroundColor: '#354041',
     borderRadius: 8,
-    paddingVertical: 11,
+    paddingHorizontal: 13,
+    paddingVertical: 12,
+    flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 12,
+    justifyContent: 'space-between',
+    marginTop: 11,
   },
   viewHuddleButtonText: {
     color: '#F2F4F4',
-    fontSize: 10,
+    fontSize: 9,
     fontWeight: '800',
-    letterSpacing: 1,
+    letterSpacing: 0.9,
     fontFamily: 'Roboto',
   },
+
+  // EMPTY / LOADING STATES
+  emptyCard: {
+    backgroundColor: '#293233',
+    borderWidth: 1,
+    borderColor: '#465051',
+    borderRadius: 13,
+    padding: 23,
+    alignItems: 'center',
+  },
+  emptyTitle: {
+    color: '#F2F4F4',
+    fontSize: 15,
+    fontWeight: '800',
+    fontFamily: 'Roboto',
+  },
+  emptyDescription: {
+    color: '#929B9C',
+    fontSize: 11,
+    textAlign: 'center',
+    lineHeight: 17,
+    marginTop: 7,
+    fontFamily: 'Roboto',
+  },
+  loadingCard: {
+    backgroundColor: '#293233',
+    borderWidth: 1,
+    borderColor: '#465051',
+    borderRadius: 13,
+    padding: 30,
+    alignItems: 'center',
+  },
+
+  // AUTH LINKS
   authButton: {
     backgroundColor: RED,
     color: '#FFFFFF',
@@ -742,19 +928,43 @@ const styles = StyleSheet.create({
     borderRadius: 9,
     padding: 14,
     marginTop: 22,
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '800',
-    letterSpacing: 1,
+    letterSpacing: 0.8,
     fontFamily: 'Roboto',
   },
   authLink: {
     color: RED,
     textAlign: 'center',
-    fontSize: 10,
-    fontWeight: '700',
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 0.5,
     marginTop: 20,
     fontFamily: 'Roboto',
   },
+
+  // FOOTER
+  footer: {
+    alignItems: 'center',
+    marginTop: 28,
+    marginBottom: 12,
+  },
+  footerTitle: {
+    color: '#465051',
+    fontSize: 12,
+    fontWeight: '800',
+    letterSpacing: 2,
+    fontFamily: 'Roboto',
+  },
+  footerSubtitle: {
+    color: '#465051',
+    fontSize: 9,
+    letterSpacing: 1,
+    marginTop: 4,
+    fontFamily: 'Roboto',
+  },
+
+  // MODAL
   modalOverlay: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.7)',
@@ -768,19 +978,19 @@ const styles = StyleSheet.create({
     borderRadius: 15,
     borderWidth: 1,
     borderColor: '#465051',
-    padding: 22,
+    padding: 20,
   },
   modalTitle: {
     color: '#F2F4F4',
-    fontSize: 17,
+    fontSize: 16,
     fontWeight: '800',
-    letterSpacing: 1,
+    letterSpacing: 0.8,
     fontFamily: 'Roboto',
   },
   modalDescription: {
     color: '#929B9C',
     fontSize: 12,
-    marginTop: 9,
+    marginTop: 8,
     marginBottom: 17,
     fontFamily: 'Roboto',
   },
@@ -808,9 +1018,9 @@ const styles = StyleSheet.create({
   },
   modalButtonText: {
     color: '#FFFFFF',
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '800',
-    letterSpacing: 1,
+    letterSpacing: 0.8,
     fontFamily: 'Roboto',
   },
   cancelButton: {
@@ -820,12 +1030,15 @@ const styles = StyleSheet.create({
   },
   cancelText: {
     color: '#929B9C',
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: '700',
+    letterSpacing: 0.5,
     fontFamily: 'Roboto',
   },
+
+  // PRESS FEEDBACK
   pressed: {
-    opacity: 0.8,
-    transform: [{ scale: 0.99 }],
+    opacity: 0.75,
+    transform: [{ scale: 0.985 }],
   },
 });

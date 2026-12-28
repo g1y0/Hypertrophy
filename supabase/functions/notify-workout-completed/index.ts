@@ -184,7 +184,7 @@ Deno.serve(async (req: Request) => {
 
     // Create the personalized notification.
     const notificationBody =
-      `A ka-huddle "${memberName}" completed their` +
+      `A ka-huddle "${memberName}" completed their workout: ` +
       `"${routineName}" in ${duration}!`;
 
     // Include the Huddle ID so the app can open the correct Huddle.

@@ -1,4 +1,4 @@
-
+import * as Notifications from 'expo-notifications';
 import { useRouter } from 'expo-router';
 import {
   Pressable,
@@ -10,36 +10,113 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useWorkouts } from '../context/WorkoutContext';
 
 const RED = '#EF4444';
+const REST_TIMER_CHANNEL_ID = 'rest-timer-v2';
+const REST_TIMER_NOTIFICATION_TYPE = 'rest-timer-complete';
 
 const PRESETS = [
-  { label: '1 MIN', seconds: 60 },
-  { label: '2 MIN', seconds: 120 },
-  { label: '3 MIN', seconds: 180 },
-  { label: '4 MIN', seconds: 240 },
+  { label: '1:00', seconds: 60 },
+  { label: '2:00', seconds: 120 },
+  { label: '3:00', seconds: 180 },
+  { label: '4:00', seconds: 240 },
 ];
+
+async function cancelRestTimerNotification() {
+  try {
+    const scheduled =
+      await Notifications.getAllScheduledNotificationsAsync();
+
+    const restNotifications = scheduled.filter(
+      notification =>
+        notification.content.data?.type ===
+        REST_TIMER_NOTIFICATION_TYPE
+    );
+
+    await Promise.all(
+      restNotifications.map(notification =>
+        Notifications.cancelScheduledNotificationAsync(
+          notification.identifier
+        )
+      )
+    );
+  } catch (error) {
+    console.error('Failed to cancel rest timer notification:', error);
+  }
+}
+
+async function scheduleRestTimerNotification(endTime: number) {
+  try {
+    await cancelRestTimerNotification();
+
+    await Notifications.setNotificationChannelAsync(
+      REST_TIMER_CHANNEL_ID,
+      {
+        name: 'Rest Timer',
+        importance: Notifications.AndroidImportance.MAX,
+        vibrationPattern: [0, 250, 250, 250],
+        lightColor: RED,
+        sound: 'default',
+      }
+    );
+
+    let permission = await Notifications.getPermissionsAsync();
+
+    if (!permission.granted) {
+      permission = await Notifications.requestPermissionsAsync();
+    }
+
+    if (!permission.granted) {
+      console.warn(
+        'Rest timer notification permission was not granted.'
+      );
+      return;
+    }
+
+    if (endTime <= Date.now()) return;
+
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        title: 'Rest Timer Complete',
+        body: 'Your rest period is over. Your next set is ready.',
+        sound: 'rest_complete.wav',
+        priority: Notifications.AndroidNotificationPriority.MAX,
+        data: {
+          type: REST_TIMER_NOTIFICATION_TYPE,
+        },
+      },
+      trigger: {
+        type: Notifications.SchedulableTriggerInputTypes.DATE,
+        date: new Date(endTime),
+        channelId: REST_TIMER_CHANNEL_ID,
+      },
+    });
+
+    console.log('Rest timer notification scheduled.');
+  } catch (error) {
+    console.error('Failed to schedule rest timer notification:', error);
+  }
+}
 
 export default function TimerScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
 
-  const {
-    restTimer,
-    updateRestTimer,
-    clearRestTimer,
-  } = useWorkouts();
+  const { restTimer, updateRestTimer } = useWorkouts();
 
   const seconds = restTimer.remainingSeconds;
   const running = restTimer.running;
   const selectedPreset = restTimer.selectedPreset;
 
   const formatTime = (value: number) => {
-    const minutes = Math.floor(value / 60);
-    const remainingSeconds = value % 60;
+    const safeValue = Math.max(0, value);
+    const minutes = Math.floor(safeValue / 60);
+    const remainingSeconds = safeValue % 60;
 
     return `${String(minutes).padStart(2, '0')}:${String(remainingSeconds).padStart(2, '0')}`;
   };
 
   const selectPreset = (value: number) => {
+    void cancelRestTimerNotification();
+
     updateRestTimer({
       remainingSeconds: value,
       selectedPreset: value,
@@ -51,17 +128,24 @@ export default function TimerScreen() {
 
   const adjustTime = (amount: number) => {
     const newSeconds = Math.max(0, seconds + amount);
+    const newEndTime =
+      running && newSeconds > 0
+        ? Date.now() + newSeconds * 1000
+        : null;
 
     updateRestTimer({
       ...restTimer,
       remainingSeconds: newSeconds,
       running: running && newSeconds > 0,
-      endTime:
-        running && newSeconds > 0
-          ? Date.now() + newSeconds * 1000
-          : null,
+      endTime: newEndTime,
       active: restTimer.active && newSeconds > 0,
     });
+
+    if (newEndTime !== null) {
+      void scheduleRestTimerNotification(newEndTime);
+    } else {
+      void cancelRestTimerNotification();
+    }
   };
 
   const startPauseTimer = () => {
@@ -72,6 +156,8 @@ export default function TimerScreen() {
             Math.ceil((restTimer.endTime - Date.now()) / 1000)
           )
         : seconds;
+
+      void cancelRestTimerNotification();
 
       updateRestTimer({
         ...restTimer,
@@ -86,15 +172,21 @@ export default function TimerScreen() {
 
     if (seconds <= 0) return;
 
+    const endTime = Date.now() + seconds * 1000;
+
     updateRestTimer({
       ...restTimer,
       running: true,
-      endTime: Date.now() + seconds * 1000,
+      endTime,
       active: true,
     });
+
+    void scheduleRestTimerNotification(endTime);
   };
 
   const resetTimer = () => {
+    void cancelRestTimerNotification();
+
     updateRestTimer({
       remainingSeconds: selectedPreset,
       selectedPreset,
@@ -109,60 +201,34 @@ export default function TimerScreen() {
       style={[
         styles.container,
         {
-          paddingTop: insets.top + 15,
-          paddingBottom: insets.bottom + 20,
+          paddingTop: insets.top + 12,
+          paddingBottom: insets.bottom + 16,
         },
       ]}
     >
-      <Pressable
-        style={({ pressed }) => [
-          styles.backButton,
-          pressed && styles.backPressed,
-        ]}
-        onPress={() => router.back()}
-      >
-        <Text style={styles.back}>BACK</Text>
-      </Pressable>
+      <View style={styles.topBar}>
+        <Pressable
+          hitSlop={10}
+          style={({ pressed }) => [
+            styles.backButton,
+            pressed && styles.pressed,
+          ]}
+          onPress={() => router.back()}
+        >
+          <Text style={styles.backText}>‹ BACK</Text>
+        </Pressable>
 
-      <View style={styles.header}>
-        <Text style={styles.eyebrow}>TRAINING TOOLS</Text>
-        <Text style={styles.title}>Rest Timer</Text>
-        <Text style={styles.subtitle}>Set your rest duration.</Text>
+        <Text style={styles.topLabel}>REST TIMER</Text>
+        <View style={styles.topBarSpacer} />
       </View>
 
-      <Text style={styles.sectionLabel}>QUICK PRESETS</Text>
-
-      <View style={styles.presets}>
-        {PRESETS.map(preset => (
-          <Pressable
-            key={preset.seconds}
-            style={({ pressed }) => [
-              styles.presetButton,
-              selectedPreset === preset.seconds && styles.presetSelected,
-              pressed && styles.buttonPressed,
-            ]}
-            onPress={() => selectPreset(preset.seconds)}
-          >
-            <Text
-              style={[
-                styles.presetText,
-                selectedPreset === preset.seconds &&
-                  styles.presetTextSelected,
-              ]}
-            >
-              {preset.label}
-            </Text>
-          </Pressable>
-        ))}
-      </View>
-
-      <View style={styles.timerCard}>
-        <Text style={styles.timerLabel}>
+      <View style={styles.main}>
+        <Text style={styles.status}>
           {running
             ? 'REST IN PROGRESS'
             : restTimer.active
-              ? 'TIMER PAUSED'
-              : 'TIME REMAINING'}
+              ? 'PAUSED'
+              : 'READY'}
         </Text>
 
         <Text style={styles.time}>{formatTime(seconds)}</Text>
@@ -171,48 +237,79 @@ export default function TimerScreen() {
           <Pressable
             style={({ pressed }) => [
               styles.adjustButton,
-              pressed && styles.buttonPressed,
+              pressed && styles.pressed,
             ]}
             onPress={() => adjustTime(-30)}
           >
-            <Text style={styles.adjustText}>-30 SEC</Text>
+            <Text style={styles.adjustText}>− 30 SEC</Text>
           </Pressable>
 
           <Pressable
             style={({ pressed }) => [
               styles.adjustButton,
-              pressed && styles.buttonPressed,
+              pressed && styles.pressed,
             ]}
             onPress={() => adjustTime(30)}
           >
-            <Text style={styles.adjustText}>+30 SEC</Text>
+            <Text style={styles.adjustText}>+ 30 SEC</Text>
           </Pressable>
         </View>
       </View>
 
-      <Pressable
-        style={({ pressed }) => [
-          styles.startButton,
-          seconds === 0 && !running && styles.disabledButton,
-          pressed && styles.buttonPressed,
-        ]}
-        onPress={startPauseTimer}
-        disabled={seconds === 0 && !running}
-      >
-        <Text style={styles.startText}>
-          {running ? 'PAUSE TIMER' : 'START TIMER'}
-        </Text>
-      </Pressable>
+      <View style={styles.bottom}>
+        <Text style={styles.sectionLabel}>QUICK SET</Text>
 
-      <Pressable
-        style={({ pressed }) => [
-          styles.resetButton,
-          pressed && styles.buttonPressed,
-        ]}
-        onPress={resetTimer}
-      >
-        <Text style={styles.resetText}>RESET TIMER</Text>
-      </Pressable>
+        <View style={styles.presets}>
+          {PRESETS.map(preset => {
+            const selected = selectedPreset === preset.seconds;
+
+            return (
+              <Pressable
+                key={preset.seconds}
+                style={({ pressed }) => [
+                  styles.preset,
+                  selected && styles.presetSelected,
+                  pressed && styles.pressed,
+                ]}
+                onPress={() => selectPreset(preset.seconds)}
+              >
+                <Text
+                  style={[
+                    styles.presetText,
+                    selected && styles.presetTextSelected,
+                  ]}
+                >
+                  {preset.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        <Pressable
+          style={({ pressed }) => [
+            styles.startButton,
+            seconds === 0 && !running && styles.disabledButton,
+            pressed && styles.pressed,
+          ]}
+          onPress={startPauseTimer}
+          disabled={seconds === 0 && !running}
+        >
+          <Text style={styles.startText}>
+            {running ? 'PAUSE' : 'START'}
+          </Text>
+        </Pressable>
+
+        <Pressable
+          style={({ pressed }) => [
+            styles.resetButton,
+            pressed && styles.pressed,
+          ]}
+          onPress={resetTimer}
+        >
+          <Text style={styles.resetText}>RESET TIMER</Text>
+        </Pressable>
+      </View>
     </View>
   );
 }
@@ -221,126 +318,117 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#202829',
-    paddingHorizontal: 20,
+    paddingHorizontal: 22,
+  },
+  topBar: {
+    minHeight: 34,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
   },
   backButton: {
-    alignSelf: 'flex-start',
+    minWidth: 64,
+    paddingVertical: 5,
   },
-  backPressed: {
-    opacity: 0.65,
-    transform: [{ scale: 0.96 }],
-  },
-  back: {
+  backText: {
     color: RED,
     fontSize: 11,
     fontWeight: 'bold',
-    letterSpacing: 1,
+    letterSpacing: 0.8,
     fontFamily: 'Roboto',
   },
-  header: {
-    marginTop: 38,
-    marginBottom: 30,
-  },
-  eyebrow: {
+  topLabel: {
     color: '#929B9C',
     fontSize: 10,
+    fontWeight: 'bold',
+    letterSpacing: 1.8,
+    fontFamily: 'Roboto',
+  },
+  topBarSpacer: {
+    width: 64,
+  },
+  main: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingBottom: 24,
+  },
+  status: {
+    color: '#929B9C',
+    fontSize: 10,
+    fontWeight: 'bold',
     letterSpacing: 2,
     fontFamily: 'Roboto',
   },
-  title: {
+  time: {
     color: '#F2F4F4',
-    fontSize: 31,
-    fontWeight: '400',
-    marginTop: 10,
+    fontSize: 76,
+    fontWeight: '300',
+    letterSpacing: -2,
+    fontVariant: ['tabular-nums'],
+    marginTop: 12,
     fontFamily: 'Roboto',
   },
-  subtitle: {
-    color: '#929B9C',
-    fontSize: 13,
-    marginTop: 5,
+  adjustments: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 28,
+    marginTop: 20,
+  },
+  adjustButton: {
+    paddingVertical: 10,
+    paddingHorizontal: 8,
+  },
+  adjustText: {
+    color: '#AAB2B2',
+    fontSize: 11,
+    fontWeight: 'bold',
+    letterSpacing: 0.6,
     fontFamily: 'Roboto',
+  },
+  bottom: {
+    paddingBottom: 4,
   },
   sectionLabel: {
-    color: '#B7C0C0',
-    fontSize: 10,
-    letterSpacing: 2,
+    color: '#929B9C',
+    fontSize: 9,
     fontWeight: 'bold',
-    marginBottom: 13,
+    letterSpacing: 1.5,
+    marginBottom: 10,
     fontFamily: 'Roboto',
   },
   presets: {
     flexDirection: 'row',
     gap: 8,
   },
-  presetButton: {
+  preset: {
     flex: 1,
-    backgroundColor: '#293233',
-    borderWidth: 1,
-    borderColor: '#465051',
-    paddingVertical: 13,
     alignItems: 'center',
-    borderRadius: 5,
+    justifyContent: 'center',
+    paddingVertical: 13,
+    borderRadius: 4,
+    backgroundColor: '#293233',
   },
   presetSelected: {
     backgroundColor: RED,
-    borderColor: RED,
   },
   presetText: {
-    color: '#AAB2B2',
-    fontSize: 10,
+    color: '#B7C0C0',
+    fontSize: 11,
     fontWeight: 'bold',
+    fontVariant: ['tabular-nums'],
     fontFamily: 'Roboto',
   },
   presetTextSelected: {
     color: '#FFFFFF',
   },
-  timerCard: {
-    backgroundColor: '#293233',
-    borderWidth: 1,
-    borderColor: '#465051',
-    borderRadius: 5,
-    marginTop: 25,
-    paddingVertical: 35,
-    alignItems: 'center',
-  },
-  timerLabel: {
-    color: '#929B9C',
-    fontSize: 10,
-    letterSpacing: 2,
-    fontFamily: 'Roboto',
-  },
-  time: {
-    color: RED,
-    fontSize: 65,
-    fontWeight: 'bold',
-    marginTop: 20,
-    fontFamily: 'Roboto',
-  },
-  adjustments: {
-    flexDirection: 'row',
-    gap: 12,
-    marginTop: 25,
-  },
-  adjustButton: {
-    backgroundColor: '#202829',
-    borderWidth: 1,
-    borderColor: '#465051',
-    paddingVertical: 13,
-    paddingHorizontal: 22,
-    borderRadius: 5,
-  },
-  adjustText: {
-    color: '#F2F4F4',
-    fontSize: 11,
-    fontWeight: 'bold',
-    fontFamily: 'Roboto',
-  },
   startButton: {
-    backgroundColor: RED,
-    padding: 17,
-    borderRadius: 5,
+    marginTop: 18,
+    minHeight: 54,
     alignItems: 'center',
-    marginTop: 22,
+    justifyContent: 'center',
+    backgroundColor: RED,
+    borderRadius: 4,
   },
   disabledButton: {
     opacity: 0.4,
@@ -349,22 +437,22 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 12,
     fontWeight: 'bold',
-    letterSpacing: 1,
+    letterSpacing: 1.5,
     fontFamily: 'Roboto',
   },
   resetButton: {
-    padding: 16,
     alignItems: 'center',
+    paddingVertical: 14,
+    marginTop: 2,
   },
   resetText: {
     color: '#929B9C',
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: 'bold',
     letterSpacing: 1,
     fontFamily: 'Roboto',
   },
-  buttonPressed: {
-    opacity: 0.75,
-    transform: [{ scale: 0.97 }],
+  pressed: {
+    opacity: 0.7,
   },
 });

@@ -3,7 +3,6 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Image,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -11,6 +10,7 @@ import {
   View,
 } from 'react-native';
 
+import { Image } from 'expo-image';
 import { supabase } from '../../../../lib/supabase';
 import CustomAlert from '../../../components/CustomAlert';
 import { useAuth } from '../../../context/AuthContext';
@@ -301,7 +301,6 @@ export default function SharedActivityScreen() {
         </Pressable>
 
         <View style={styles.header}>
-          <Text style={styles.eyebrow}>HUDDLE</Text>
           <Text style={styles.title}>Shared Activity</Text>
           <Text style={styles.subtitle}>
             Completed workouts from your Huddle members.
@@ -338,6 +337,9 @@ export default function SharedActivityScreen() {
                         <Image
                           source={{ uri: item.avatar_url }}
                           style={styles.avatarImage}
+                          contentFit="cover"
+                          cachePolicy="memory-disk"
+                          transition={150}
                         />
                       ) : (
                         <Text style={styles.avatarText}>
@@ -429,7 +431,9 @@ export default function SharedActivityScreen() {
                                   key={set.id || setIndex}
                                   style={styles.setText}
                                 >
-                                  {set.weight} kg × {set.reps}
+                                  {set.isBodyweight
+                                    ? `BW × ${set.reps}`
+                                    : `${set.weight} kg × ${set.reps}`}
                                 </Text>
                               ))}
                             </View>
@@ -484,13 +488,6 @@ const styles = StyleSheet.create({
   header: {
     marginTop: 25,
     marginBottom: 28,
-  },
-  eyebrow: {
-    color: RED,
-    fontSize: 9,
-    fontWeight: '800',
-    letterSpacing: 1.5,
-    fontFamily: 'Roboto',
   },
   title: {
     color: '#F2F4F4',

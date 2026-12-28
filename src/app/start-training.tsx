@@ -1,9 +1,13 @@
+
 import { useAudioPlayer } from 'expo-audio';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Animated,
   BackHandler,
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -28,7 +32,13 @@ type MuscleGroup =
   | 'Biceps'
   | 'Triceps'
   | 'Legs'
-  | 'Core';
+  | 'Core'
+  | 'Custom';
+
+type ExerciseWeightMode = 'kg' | 'lbs' | 'bw';
+type TrainingSessionExercise = SessionExercise & {
+  weightUnit?: ExerciseWeightMode;
+};
 
 type LibraryExercise = {
   name: string;
@@ -44,6 +54,7 @@ const MUSCLE_GROUPS = [
   'Triceps',
   'Legs',
   'Core',
+  'Custom',
 ] as const;
 
 const EXERCISE_DATABASE: LibraryExercise[] = [
@@ -113,39 +124,73 @@ const EXERCISE_DATABASE: LibraryExercise[] = [
   { name: 'Ab Wheel Rollout', muscleGroup: 'Core' },
 ];
 
-function createSession(
-  routine: Routine,
-  workoutHistory: WorkoutRecord[]
-): SessionExercise[] {
-  const previousWorkout = workoutHistory.find(
-    workout => workout.routineName === routine.name
-  );
+function normalizeExerciseName(name: string) {
+  return name.trim().toLowerCase();
+}
 
-  if (previousWorkout) {
-    return previousWorkout.exercises.map(exercise => ({
-      id: exercise.id,
-      name: exercise.name,
-      sets: exercise.sets.map(set => ({
-        id: `${Date.now()}-${Math.random()}`,
-        weight: set.weight,
-        reps: set.reps,
-        completed: false,
-      })),
-    }));
+function findPreviousExercise(
+  exerciseName: string,
+  workoutHistory: WorkoutRecord[]
+): SessionExercise | undefined {
+  for (const workout of workoutHistory) {
+    const match = workout.exercises.find(
+      exercise =>
+        normalizeExerciseName(exercise.name) ===
+        normalizeExerciseName(exerciseName)
+    );
+
+    if (match) return match;
   }
 
+  return undefined;
+}
+
+function isBodyweightSet(set: WorkoutSet) {
+  return set.isBodyweight === true;
+}
+
+function getExerciseMode(
+  exercise: SessionExercise,
+  defaultUnit: 'kg' | 'lbs'
+): ExerciseWeightMode {
+  if (exercise.sets.some(isBodyweightSet)) {
+    return 'bw';
+  }
+
+  return defaultUnit;
+}
+
+function createSession(
+  routine: Routine,
+  workoutHistory: WorkoutRecord[],
+  defaultUnit: 'kg' | 'lbs'
+): TrainingSessionExercise[] {
   return routine.exercises.map(exercise => {
-    const reps = parseInt(exercise.targetReps, 10) || 10;
+    const previousExercise = findPreviousExercise(
+      exercise.name,
+      workoutHistory
+    );
+
+    const previousSets = previousExercise?.sets ?? [];
+    const defaultReps = parseInt(exercise.targetReps, 10) || 10;
 
     return {
       id: exercise.id,
       name: exercise.name,
-      sets: Array.from({ length: exercise.targetSets }, () => ({
-        id: `${Date.now()}-${Math.random()}`,
-        weight: 0,
-        reps,
-        completed: false,
-      })),
+      weightUnit: previousSets.some(isBodyweightSet) ? 'bw' : defaultUnit,
+      sets: Array.from({ length: exercise.targetSets }, (_, index) => {
+        const previousSet =
+          previousSets[index] ??
+          previousSets[previousSets.length - 1];
+
+        return {
+          id: `${Date.now()}-${Math.random()}`,
+          weight: previousSet?.weight ?? 0,
+          reps: previousSet?.reps ?? defaultReps,
+          completed: false,
+          isBodyweight: previousSet?.isBodyweight ?? false,
+        };
+      }),
     };
   });
 }
@@ -192,16 +237,19 @@ export default function StartTrainingScreen() {
     routines,
     workoutHistory,
     saveWorkout,
+    addRoutine,
     activeWorkout,
     updateActiveWorkout,
     clearActiveWorkout,
     restTimer,
     updateRestTimer,
     weightUnit,
+    customExercises,
+    addCustomExerciseToDatabase,
   } = useWorkouts();
 
   const [selected, setSelected] = useState<Routine | null>(null);
-  const [sessionExercises, setSessionExercises] = useState<SessionExercise[]>([]);
+  const [sessionExercises, setSessionExercises] = useState<TrainingSessionExercise[]>([]);
   const [sessionStart, setSessionStart] = useState<number | null>(null);
   const [elapsed, setElapsed] = useState(0);
 
@@ -211,11 +259,10 @@ export default function StartTrainingScreen() {
   const [previousSetIds, setPreviousSetIds] = useState<string[]>([]);
   const [editedWeightIds, setEditedWeightIds] = useState<string[]>([]);
   const [editedRepIds, setEditedRepIds] = useState<string[]>([]);
-  const [weightDrafts, setWeightDrafts] = useState<Record<string, string>>({});
-
-  const [exerciseWeightUnits, setExerciseWeightUnits] = useState<
-    Record<string, 'kg' | 'lbs'>
-  >({});
+  // Keep active text entry outside React state so each keystroke does not
+  // re-render the entire workout screen or trigger an active-workout save.
+  const weightDrafts = useRef<Record<string, string>>({});
+  const repDrafts = useRef<Record<string, string>>({});
 
   const [libraryVisible, setLibraryVisible] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -232,12 +279,14 @@ export default function StartTrainingScreen() {
   const backButtonScale = useRef(new Animated.Value(1)).current;
   const backButtonOpacity = useRef(new Animated.Value(1)).current;
 
-  // Sound played when a set is marked as completed.
   const setCompletePlayer = useAudioPlayer(
     require('../../assets/sounds/set-complete.wav')
   );
 
-  // Each set gets its own checkmark animation.
+  const workoutCompletePlayer = useAudioPlayer(
+    require('../../assets/sounds/congrats-finish-cut.wav')
+  );
+
   const setCheckAnimations = useRef<Record<string, Animated.Value>>({});
 
   const getSetCheckAnimation = (setId: string) => {
@@ -286,7 +335,24 @@ export default function StartTrainingScreen() {
     ]).start();
   };
 
-  const filteredExercises = EXERCISE_DATABASE.filter(exercise => {
+  const allExercises: LibraryExercise[] = [
+    ...EXERCISE_DATABASE,
+    ...customExercises
+      .filter(
+        name =>
+          !EXERCISE_DATABASE.some(
+            exercise =>
+              normalizeExerciseName(exercise.name) ===
+              normalizeExerciseName(name)
+          )
+      )
+      .map(name => ({
+        name,
+        muscleGroup: 'Custom' as const,
+      })),
+  ];
+
+  const filteredExercises = allExercises.filter(exercise => {
     const matchesGroup =
       selectedGroup === 'All' ||
       exercise.muscleGroup === selectedGroup;
@@ -298,28 +364,31 @@ export default function StartTrainingScreen() {
     return matchesGroup && matchesSearch;
   });
 
-  const getExerciseUnit = (exerciseId: string): 'kg' | 'lbs' => {
-    return exerciseWeightUnits[exerciseId] ?? weightUnit;
+  const getExerciseUnit = (
+    exercise: TrainingSessionExercise
+  ): ExerciseWeightMode => {
+    return exercise.weightUnit ?? getExerciseMode(exercise, weightUnit);
   };
 
-  const toggleExerciseUnit = (exercise: SessionExercise) => {
-    const currentUnit = getExerciseUnit(exercise.id);
-    const nextUnit = currentUnit === 'kg' ? 'lbs' : 'kg';
+  const setExerciseUnit = (
+    exerciseId: string,
+    nextUnit: ExerciseWeightMode
+  ) => {
+    setSessionExercises(current =>
+      current.map(exercise => {
+        if (exercise.id !== exerciseId) return exercise;
 
-    setExerciseWeightUnits(current => ({
-      ...current,
-      [exercise.id]: nextUnit,
-    }));
+        return {
+          ...exercise,
+          weightUnit: nextUnit,
+          sets: exercise.sets.map(set => ({
+            ...set,
+            isBodyweight: nextUnit === 'bw',
+          })),
+        };
+      })
+    );
 
-    setWeightDrafts(current => {
-      const updated = { ...current };
-
-      exercise.sets.forEach(set => {
-        delete updated[set.id];
-      });
-
-      return updated;
-    });
   };
 
   useEffect(() => {
@@ -335,7 +404,14 @@ export default function StartTrainingScreen() {
       exercises: routine?.exercises ?? [],
     });
 
-    setSessionExercises(activeWorkout.exercises);
+    setSessionExercises(
+      activeWorkout.exercises.map(exercise => ({
+        ...exercise,
+        weightUnit:
+          (exercise as TrainingSessionExercise).weightUnit ??
+          (exercise.sets.some(isBodyweightSet) ? 'bw' : weightUnit),
+      }))
+    );
     setSessionStart(activeWorkout.startedAt);
 
     setElapsed(
@@ -350,8 +426,9 @@ export default function StartTrainingScreen() {
 
     setEditedWeightIds([]);
     setEditedRepIds([]);
-    setWeightDrafts({});
-  }, [activeWorkout, selected, routines]);
+    weightDrafts.current = {};
+    repDrafts.current = {};
+  }, [activeWorkout, selected, routines, weightUnit]);
 
   useEffect(() => {
     if (!selected || sessionStart === null) return;
@@ -409,30 +486,24 @@ export default function StartTrainingScreen() {
   );
 
   const startWorkout = (routine: Routine) => {
-    const session = createSession(routine, workoutHistory);
-
-    const previousWorkout = workoutHistory.find(
-      workout => workout.routineName === routine.name
-    );
-
+    const session = createSession(routine, workoutHistory, weightUnit);
     const startedAt = Date.now();
 
     setSelected(routine);
     setSessionExercises(session);
 
-    setExerciseWeightUnits({});
-
     setPreviousSetIds(
-      previousWorkout
-        ? session.flatMap(exercise =>
-            exercise.sets.map(set => set.id)
-          )
-        : []
+      session.flatMap(exercise =>
+        findPreviousExercise(exercise.name, workoutHistory)
+          ? exercise.sets.map(set => set.id)
+          : []
+      )
     );
 
     setEditedWeightIds([]);
     setEditedRepIds([]);
-    setWeightDrafts({});
+    weightDrafts.current = {};
+    repDrafts.current = {};
     setAddExerciseVisible(false);
     setLibraryVisible(false);
 
@@ -563,7 +634,6 @@ export default function StartTrainingScreen() {
     );
   };
 
-  // Animate every checkmark press and play sound only when completing a set.
   const toggleSetCompleted = (
     exerciseId: string,
     setId: string,
@@ -583,22 +653,25 @@ export default function StartTrainingScreen() {
     const newId = `${Date.now()}-${Math.random()}`;
 
     setSessionExercises(current =>
-      current.map(exercise =>
-        exercise.id === exerciseId
-          ? {
-              ...exercise,
-              sets: [
-                ...exercise.sets,
-                {
-                  id: newId,
-                  weight: 0,
-                  reps: 10,
-                  completed: false,
-                },
-              ],
-            }
-          : exercise
-      )
+      current.map(exercise => {
+        if (exercise.id !== exerciseId) return exercise;
+
+        const lastSet = exercise.sets[exercise.sets.length - 1];
+
+        return {
+          ...exercise,
+          sets: [
+            ...exercise.sets,
+            {
+              id: newId,
+              weight: lastSet?.weight ?? 0,
+              reps: lastSet?.reps ?? 10,
+              completed: false,
+              isBodyweight: lastSet?.isBodyweight ?? false,
+            },
+          ],
+        };
+      })
     );
   };
 
@@ -614,11 +687,8 @@ export default function StartTrainingScreen() {
       )
     );
 
-    setWeightDrafts(current => {
-      const updated = { ...current };
-      delete updated[setId];
-      return updated;
-    });
+    delete weightDrafts.current[setId];
+    delete repDrafts.current[setId];
 
     delete setCheckAnimations.current[setId];
   };
@@ -645,11 +715,13 @@ export default function StartTrainingScreen() {
       {
         id: timestamp,
         name,
+        weightUnit,
         sets: Array.from({ length: 3 }, (_, index) => ({
           id: `${timestamp}-${index}`,
           weight: 0,
           reps: 10,
           completed: false,
+          isBodyweight: false,
         })),
       },
     ]);
@@ -679,17 +751,43 @@ export default function StartTrainingScreen() {
       {
         id: timestamp,
         name,
+        weightUnit,
         sets: Array.from({ length: 3 }, (_, index) => ({
           id: `${timestamp}-${index}`,
           weight: 0,
           reps: 10,
           completed: false,
+          isBodyweight: false,
         })),
       },
     ]);
 
     setNewExercise('');
     setAddExerciseVisible(false);
+
+    const alreadyInDatabase =
+      EXERCISE_DATABASE.some(
+        exercise =>
+          normalizeExerciseName(exercise.name) ===
+          normalizeExerciseName(name)
+      ) ||
+      customExercises.some(
+        exercise =>
+          normalizeExerciseName(exercise) ===
+          normalizeExerciseName(name)
+      );
+
+    if (!alreadyInDatabase) {
+      setNotification({
+        title: 'ADD TO DATABASE?',
+        message: `Do you want to add "${name}" to the database?`,
+        buttonText: 'ADD TO DATABASE',
+        secondaryButtonText: 'NO',
+        onConfirm: () => {
+          addCustomExerciseToDatabase(name);
+        },
+      });
+    }
   };
 
   const cancelWorkout = () => {
@@ -710,8 +808,8 @@ export default function StartTrainingScreen() {
         setPreviousSetIds([]);
         setEditedWeightIds([]);
         setEditedRepIds([]);
-        setWeightDrafts({});
-        setExerciseWeightUnits({});
+        weightDrafts.current = {};
+        repDrafts.current = {};
         setAddExerciseVisible(false);
 
         router.back();
@@ -747,16 +845,67 @@ export default function StartTrainingScreen() {
 
     saveWorkout(record);
 
+    workoutCompletePlayer.seekTo(0);
+    workoutCompletePlayer.play();
+
+    const originalExerciseIds = new Set(
+      selected.exercises.map(exercise => exercise.id)
+    );
+
+    const addedExercises = sessionExercises.filter(
+      exercise => !originalExerciseIds.has(exercise.id)
+    );
+
+    if (addedExercises.length === 0) {
+      setNotification({
+        title: 'WORKOUT COMPLETED',
+        message: 'Your completed sets have been successfully recorded.',
+        buttonText: 'DONE',
+        onConfirm: () => router.replace('/'),
+      });
+
+      return;
+    }
+
+    const updatedExercises = [
+      ...selected.exercises.map(exercise => ({
+        ...exercise,
+      })),
+      ...addedExercises.map(exercise => ({
+        id: exercise.id,
+        name: exercise.name,
+        targetSets: Math.max(1, exercise.sets.length),
+        targetReps: String(exercise.sets[0]?.reps || 10),
+      })),
+    ];
+
+    const exerciseNames = addedExercises
+      .map(exercise => `• ${exercise.name}`)
+      .join('\n');
+
+    const updatedRoutineName = `Updated ${selected.name}`;
+
     setNotification({
-      title: 'WORKOUT COMPLETED',
-      message: 'Your completed sets have been successfully recorded.',
-      buttonText: 'DONE',
-      onConfirm: () => router.replace('/'),
+      title: 'CREATE UPDATED ROUTINE?',
+      message:
+        `Would you like to create a new routine named "${updatedRoutineName}"?\n\n` +
+        `ADDITIONAL EXERCISES (${addedExercises.length}):\n\n` +
+        `${exerciseNames}\n\n` +
+        `Your original routine will remain unchanged.`,
+      buttonText: 'CREATE ROUTINE',
+      secondaryButtonText: 'NO',
+      onConfirm: () => {
+        addRoutine(updatedRoutineName, updatedExercises);
+        router.replace('/');
+      },
     });
   };
 
   return (
-    <>
+    <KeyboardAvoidingView
+      style={styles.keyboardContainer}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+    >
       <ScrollView
         style={styles.container}
         contentContainerStyle={[
@@ -766,23 +915,32 @@ export default function StartTrainingScreen() {
             paddingBottom: insets.bottom + 35,
           },
         ]}
-        keyboardShouldPersistTaps="handled"
+        keyboardShouldPersistTaps="always"
+        keyboardDismissMode="on-drag"
       >
-        <Pressable
-          style={styles.backButton}
-          onPress={() => selected ? leaveWorkout() : router.back()}
-          onPressIn={() => animateBackPress(true)}
-          onPressOut={() => animateBackPress(false)}
-        >
-          <Animated.View
-            style={{
-              transform: [{ scale: backButtonScale }],
-              opacity: backButtonOpacity,
-            }}
+        <View style={styles.topBar}>
+          <Pressable
+            style={styles.backButton}
+            onPress={() => selected ? leaveWorkout() : router.back()}
+            onPressIn={() => animateBackPress(true)}
+            onPressOut={() => animateBackPress(false)}
           >
-            <Text style={styles.backText}>‹  BACK</Text>
-          </Animated.View>
-        </Pressable>
+            <Animated.View
+              style={{
+                transform: [{ scale: backButtonScale }],
+                opacity: backButtonOpacity,
+              }}
+            >
+              <Text style={styles.backText}>‹  BACK</Text>
+            </Animated.View>
+          </Pressable>
+
+          {selected && (
+            <Pressable style={styles.topFinishButton} onPress={finishWorkout}>
+              <Text style={styles.topFinishText}>FINISH</Text>
+            </Pressable>
+          )}
+        </View>
 
         {!selected ? (
           <>
@@ -815,17 +973,15 @@ export default function StartTrainingScreen() {
           </>
         ) : (
           <>
-            <Text style={[styles.title, styles.workoutTitle]} numberOfLines={2}>
-              {selected.name}
-            </Text>
-
-            <Text style={styles.compactTimer}>
-              {formatTime(elapsed)}
-            </Text>
-
-            <Text style={styles.subtitle}>
-              Record your sets, reps, and weights.
-            </Text>
+            <View style={styles.workoutHeading}>
+              <View style={styles.workoutHeadingText}>
+                <Text style={[styles.title, styles.workoutTitle]} numberOfLines={2}>
+                  {selected.name}
+                </Text>
+                <Text style={styles.compactTimer}>{formatTime(elapsed)}</Text>
+              </View>
+              <Text style={styles.workoutLiveLabel}>IN PROGRESS</Text>
+            </View>
 
             <View style={styles.restTimerCard}>
               <View style={styles.restTimerHeader}>
@@ -888,236 +1044,239 @@ export default function StartTrainingScreen() {
               </Text>
             </View>
 
-            {sessionExercises.map((exercise, exerciseIndex) => (
-              <View key={exercise.id} style={styles.exerciseCard}>
-                <View style={styles.exerciseTop}>
-                  <View style={styles.exerciseTitleContainer}>
-                    <Text style={styles.exerciseNumber}>
-                      {String(exerciseIndex + 1).padStart(2, '0')}
-                    </Text>
+            {sessionExercises.map((exercise, exerciseIndex) => {
+              const exerciseUnit = getExerciseUnit(exercise);
 
-                    <Text style={styles.exerciseName}>
-                      {exercise.name}
-                    </Text>
-                  </View>
+              return (
+                <View key={exercise.id} style={styles.exerciseCard}>
+                  <View style={styles.exerciseTop}>
+                    <View style={styles.exerciseTitleContainer}>
+                      <Text style={styles.exerciseNumber}>
+                        {String(exerciseIndex + 1).padStart(2, '0')}
+                      </Text>
 
-                  <Pressable
-                    style={styles.removeExerciseButton}
-                    onPress={() => removeExercise(exercise.id)}
-                  >
-                    <Text style={styles.removeExerciseText}>REMOVE</Text>
-                  </Pressable>
-                </View>
-
-                <View style={styles.columnLabels}>
-                  <Text style={[styles.columnLabel, styles.setNumberColumn]}>
-                    SET
-                  </Text>
-
-                  <View style={[styles.weightHeader, styles.valueColumn]}>
-                    <Text style={styles.columnLabel}>WEIGHT</Text>
-
-                    <View style={styles.unitToggle}>
-                      {(['kg', 'lbs'] as const).map(unit => {
-                        const active = getExerciseUnit(exercise.id) === unit;
-
-                        return (
-                          <Pressable
-                            key={unit}
-                            onPress={() => {
-                              if (!active) toggleExerciseUnit(exercise);
-                            }}
-                            style={[
-                              styles.unitOption,
-                              active && styles.unitOptionActive,
-                            ]}
-                          >
-                            <Text
-                              style={[
-                                styles.unitOptionText,
-                                active && styles.unitOptionTextActive,
-                              ]}
-                            >
-                              {unit.toUpperCase()}
-                            </Text>
-                          </Pressable>
-                        );
-                      })}
+                      <Text style={styles.exerciseName}>
+                        {exercise.name}
+                      </Text>
                     </View>
-                  </View>
-
-                  <Text style={[styles.columnLabel, styles.valueColumn]}>
-                    REPS
-                  </Text>
-
-                  <Text style={[styles.columnLabel, styles.checkColumn]}>
-                    DONE
-                  </Text>
-
-                  <Text style={[styles.columnLabel, styles.removeColumn]} />
-                </View>
-
-                {exercise.sets.map((set, index) => (
-                  <View
-                    key={set.id}
-                    style={[
-                      styles.setRow,
-                      set.completed && styles.completedSetRow,
-                    ]}
-                  >
-                    <Text style={[styles.setNumber, styles.setNumberColumn]}>
-                      {index + 1}
-                    </Text>
-
-                    <TextInput
-                      style={[
-                        styles.setInput,
-                        styles.valueColumn,
-                        previousSetIds.includes(set.id) &&
-                          !editedWeightIds.includes(set.id) &&
-                          styles.previousValue,
-                      ]}
-                      keyboardType="decimal-pad"
-                      placeholder=""
-                      placeholderTextColor="#929B9C"
-                      value={
-                        Object.prototype.hasOwnProperty.call(weightDrafts, set.id)
-                          ? weightDrafts[set.id]
-                          : set.weight === 0
-                            ? ''
-                            : formatWeight(
-                                set.weight,
-                                getExerciseUnit(exercise.id)
-                              )
-                      }
-                      onFocus={() => {
-                        const isPrevious = previousSetIds.includes(set.id);
-
-                        if (isPrevious && !editedWeightIds.includes(set.id)) {
-                          updateSet(exercise.id, set.id, { weight: 0 });
-                          setWeightDrafts(current => ({
-                            ...current,
-                            [set.id]: '',
-                          }));
-                        } else {
-                          setWeightDrafts(current => ({
-                            ...current,
-                            [set.id]:
-                              set.weight === 0
-                                ? ''
-                                : formatWeight(
-                                    set.weight,
-                                    getExerciseUnit(exercise.id)
-                                  ),
-                          }));
-                        }
-                      }}
-                      onChangeText={value => {
-                        setWeightDrafts(current => ({
-                          ...current,
-                          [set.id]: value,
-                        }));
-
-                        const parsed = parseFloat(value);
-
-                        updateSet(exercise.id, set.id, {
-                          weight:
-                            value.trim() === '' || Number.isNaN(parsed)
-                              ? 0
-                              : Math.max(
-                                  0,
-                                  storeWeight(
-                                    parsed,
-                                    getExerciseUnit(exercise.id)
-                                  )
-                                ),
-                        });
-                      }}
-                      onBlur={() => {
-                        setWeightDrafts(current => {
-                          const updated = { ...current };
-                          delete updated[set.id];
-                          return updated;
-                        });
-                      }}
-                    />
-
-                    <TextInput
-                      style={[
-                        styles.setInput,
-                        styles.valueColumn,
-                        previousSetIds.includes(set.id) &&
-                          !editedRepIds.includes(set.id) &&
-                          styles.previousValue,
-                      ]}
-                      keyboardType="number-pad"
-                      placeholder=""
-                      placeholderTextColor="#929B9C"
-                      value={set.reps === 0 ? '' : String(set.reps)}
-                      onFocus={() =>
-                        updateSet(exercise.id, set.id, { reps: 0 })
-                      }
-                      onChangeText={value =>
-                        updateSet(exercise.id, set.id, {
-                          reps:
-                            value.trim() === ''
-                              ? 0
-                              : Math.max(0, parseInt(value, 10) || 0),
-                        })
-                      }
-                    />
-
-                    <Animated.View
-                      style={[
-                        styles.checkButtonAnimationContainer,
-                        {
-                          transform: [
-                            { scale: getSetCheckAnimation(set.id) },
-                          ],
-                        },
-                      ]}
-                    >
-                      <Pressable
-                        style={[
-                          styles.checkButton,
-                          set.completed && styles.checkButtonActive,
-                        ]}
-                        onPress={() =>
-                          toggleSetCompleted(
-                            exercise.id,
-                            set.id,
-                            !set.completed
-                          )
-                        }
-                      >
-                        <Text
-                          style={[
-                            styles.checkButtonText,
-                            set.completed && styles.checkButtonTextActive,
-                          ]}
-                        >
-                          ✓
-                        </Text>
-                      </Pressable>
-                    </Animated.View>
 
                     <Pressable
-                      style={[styles.removeSetButton, styles.removeColumn]}
-                      onPress={() => removeSet(exercise.id, set.id)}
+                      style={styles.removeExerciseButton}
+                      onPress={() => removeExercise(exercise.id)}
                     >
-                      <Text style={styles.removeSetText}>×</Text>
+                      <Text style={styles.removeExerciseText}>REMOVE</Text>
                     </Pressable>
                   </View>
-                ))}
 
-                <Pressable
-                  style={styles.addSetButton}
-                  onPress={() => addSet(exercise.id)}
-                >
-                  <Text style={styles.addSetText}>+ ADD SET</Text>
-                </Pressable>
-              </View>
-            ))}
+                  <View style={styles.columnLabels}>
+                    <Text style={[styles.columnLabel, styles.setNumberColumn]}>
+                      SET
+                    </Text>
+
+                    <View style={[styles.weightHeader, styles.valueColumn]}>
+                      <Text style={styles.columnLabel}>WEIGHT</Text>
+
+                      <View style={styles.unitToggle}>
+                        {(['kg', 'lbs', 'bw'] as const).map(unit => {
+                          const active = exerciseUnit === unit;
+
+                          return (
+                            <Pressable
+                              key={unit}
+                              onPress={() => {
+                                if (!active) {
+                                  setExerciseUnit(exercise.id, unit);
+                                }
+                              }}
+                              style={[
+                                styles.unitOption,
+                                active && styles.unitOptionActive,
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.unitOptionText,
+                                  active && styles.unitOptionTextActive,
+                                ]}
+                              >
+                                {unit.toUpperCase()}
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    </View>
+
+                    <Text style={[styles.columnLabel, styles.valueColumn]}>
+                      REPS
+                    </Text>
+
+                    <Text style={[styles.columnLabel, styles.checkColumn]}>
+                      DONE
+                    </Text>
+
+                    <Text style={[styles.columnLabel, styles.removeColumn]} />
+                  </View>
+
+                  {exercise.sets.map((set, index) => (
+                    <View
+                      key={set.id}
+                      style={[
+                        styles.setRow,
+                        set.completed && styles.completedSetRow,
+                      ]}
+                    >
+                      <Text style={[styles.setNumber, styles.setNumberColumn]}>
+                        {index + 1}
+                      </Text>
+
+                      {isBodyweightSet(set) ? (
+                        <View
+                          style={[
+                            styles.setInput,
+                            styles.valueColumn,
+                            styles.bodyweightField,
+                          ]}
+                        >
+                          <Text style={styles.bodyweightText}>BW</Text>
+                        </View>
+                      ) : (
+                        <TextInput
+                          style={[
+                            styles.setInput,
+                            styles.valueColumn,
+                            previousSetIds.includes(set.id) &&
+                              !editedWeightIds.includes(set.id) &&
+                              styles.previousValue,
+                          ]}
+                          keyboardType="decimal-pad"
+                          placeholder=""
+                          placeholderTextColor="#929B9C"
+                          key={`${set.id}-${exerciseUnit}`}
+                          defaultValue={
+                            set.weight === 0
+                              ? ''
+                              : formatWeight(set.weight, exerciseUnit as 'kg' | 'lbs')
+                          }
+                          selectTextOnFocus
+                          returnKeyType="done"
+                          blurOnSubmit
+                          maxLength={9}
+                          onFocus={() => {
+                            weightDrafts.current[set.id] =
+                              set.weight === 0
+                                ? ''
+                                : formatWeight(set.weight, exerciseUnit as 'kg' | 'lbs');
+                          }}
+                          onChangeText={value => {
+                            weightDrafts.current[set.id] = value;
+                          }}
+                          onSubmitEditing={() => Keyboard.dismiss()}
+                          onBlur={() => {
+                            const draft = weightDrafts.current[set.id];
+                            if (draft !== undefined) {
+                              const normalized = draft.replace(',', '.').trim();
+                              const parsed = normalized === '' ? 0 : Number(normalized);
+                              updateSet(exercise.id, set.id, {
+                                weight: Number.isFinite(parsed)
+                                  ? storeWeight(Math.max(0, parsed), exerciseUnit as 'kg' | 'lbs')
+                                  : set.weight,
+                              });
+                            }
+
+                            delete weightDrafts.current[set.id];
+                          }}
+                        />
+                      )}
+
+                      <TextInput
+                        style={[
+                          styles.setInput,
+                          styles.valueColumn,
+                          previousSetIds.includes(set.id) &&
+                            !editedRepIds.includes(set.id) &&
+                            styles.previousValue,
+                        ]}
+                        keyboardType="number-pad"
+                        placeholder=""
+                        placeholderTextColor="#929B9C"
+                        selectTextOnFocus
+                        returnKeyType="done"
+                        blurOnSubmit
+                        maxLength={3}
+                        defaultValue={set.reps === 0 ? '' : String(set.reps)}
+                        onFocus={() => {
+                          repDrafts.current[set.id] = set.reps === 0 ? '' : String(set.reps);
+                        }}
+                        onChangeText={value => {
+                          repDrafts.current[set.id] = value;
+                        }}
+                        onSubmitEditing={() => Keyboard.dismiss()}
+                        onBlur={() => {
+                          const draft = repDrafts.current[set.id];
+                          if (draft !== undefined) {
+                            const parsed = parseInt(draft, 10);
+                            updateSet(exercise.id, set.id, {
+                              reps: draft.trim() === '' ? 0 : Math.max(0, Number.isNaN(parsed) ? set.reps : parsed),
+                            });
+                          }
+
+                          delete repDrafts.current[set.id];
+                        }}
+                      />
+
+                      <Animated.View
+                        style={[
+                          styles.checkButtonAnimationContainer,
+                          {
+                            transform: [
+                              { scale: getSetCheckAnimation(set.id) },
+                            ],
+                          },
+                        ]}
+                      >
+                        <Pressable
+                          style={[
+                            styles.checkButton,
+                            set.completed && styles.checkButtonActive,
+                          ]}
+                          onPress={() =>
+                            toggleSetCompleted(
+                              exercise.id,
+                              set.id,
+                              !set.completed
+                            )
+                          }
+                        >
+                          <Text
+                            style={[
+                              styles.checkButtonText,
+                              set.completed && styles.checkButtonTextActive,
+                            ]}
+                          >
+                            ✓
+                          </Text>
+                        </Pressable>
+                      </Animated.View>
+
+                      <Pressable
+                        style={[styles.removeSetButton, styles.removeColumn]}
+                        onPress={() => removeSet(exercise.id, set.id)}
+                      >
+                        <Text style={styles.removeSetText}>×</Text>
+                      </Pressable>
+                    </View>
+                  ))}
+
+                  <Pressable
+                    style={styles.addSetButton}
+                    onPress={() => addSet(exercise.id)}
+                  >
+                    <Text style={styles.addSetText}>+ ADD SET</Text>
+                  </Pressable>
+                </View>
+              );
+            })}
 
             <View style={styles.addExerciseCard}>
               <Pressable
@@ -1153,7 +1312,7 @@ export default function StartTrainingScreen() {
                         BROWSE EXERCISES
                       </Text>
                       <Text style={styles.libraryToggleSubtitle}>
-                        Choose from {EXERCISE_DATABASE.length} exercises
+                        Choose from {allExercises.length} exercises
                       </Text>
                     </View>
 
@@ -1280,13 +1439,6 @@ export default function StartTrainingScreen() {
             </View>
 
             <Pressable
-              style={styles.finishButton}
-              onPress={finishWorkout}
-            >
-              <Text style={styles.finishText}>FINISH WORKOUT</Text>
-            </Pressable>
-
-            <Pressable
               style={styles.cancelWorkoutButton}
               onPress={cancelWorkout}
             >
@@ -1306,14 +1458,27 @@ export default function StartTrainingScreen() {
         message={notification?.message ?? ''}
         buttonText={notification?.buttonText ?? 'OK'}
         secondaryButtonText={notification?.secondaryButtonText}
-        onClose={() => setNotification(null)}
+        onClose={() => {
+          const shouldReturnHome =
+            notification?.title === 'CREATE UPDATED ROUTINE?';
+
+          setNotification(null);
+
+          if (shouldReturnHome) {
+            router.replace('/');
+          }
+        }}
         onConfirm={notification?.onConfirm}
       />
-    </>
+    </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
+  keyboardContainer: {
+    flex: 1,
+    backgroundColor: '#202829',
+  },
   container: {
     flex: 1,
     backgroundColor: '#202829',
@@ -1321,10 +1486,45 @@ const styles = StyleSheet.create({
   content: {
     paddingHorizontal: 20,
   },
+  topBar: {
+    minHeight: 42,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+  },
   backButton: {
     alignSelf: 'flex-start',
     paddingVertical: 8,
     paddingRight: 12,
+  },
+  topFinishButton: {
+    paddingVertical: 9,
+    paddingHorizontal: 4,
+  },
+  topFinishText: {
+    color: '#EF4444',
+    fontSize: 13,
+    fontWeight: 'bold',
+    letterSpacing: 1.1,
+    fontFamily: 'Roboto',
+  },
+  workoutHeading: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 18,
+    gap: 12,
+  },
+  workoutHeadingText: {
+    flex: 1,
+  },
+  workoutLiveLabel: {
+    color: '#929B9C',
+    fontSize: 9,
+    letterSpacing: 1,
+    fontWeight: 'bold',
+    fontFamily: 'Roboto',
   },
   backText: {
     color: '#EF4444',
@@ -1339,7 +1539,9 @@ const styles = StyleSheet.create({
     fontFamily: 'Roboto',
   },
   workoutTitle: {
-    marginTop: 25,
+    marginTop: 0,
+    fontSize: 25,
+    fontWeight: 'bold',
   },
   subtitle: {
     color: '#929B9C',
@@ -1350,13 +1552,13 @@ const styles = StyleSheet.create({
   },
   compactTimer: {
     color: '#929B9C',
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '500',
     fontVariant: ['tabular-nums'],
     fontFamily: 'Roboto',
     letterSpacing: 1,
     marginTop: 5,
-    marginBottom: 2,
+    marginBottom: 0,
   },
   routineCard: {
     backgroundColor: '#293233',
@@ -1405,11 +1607,11 @@ const styles = StyleSheet.create({
   },
   restTimerCard: {
     backgroundColor: '#293233',
-    borderWidth: 1,
-    borderColor: '#465051',
-    borderRadius: 5,
-    padding: 16,
-    marginBottom: 28,
+    borderWidth: 0,
+    borderRadius: 7,
+    paddingHorizontal: 13,
+    paddingVertical: 11,
+    marginBottom: 22,
   },
   restTimerHeader: {
     flexDirection: 'row',
@@ -1439,14 +1641,14 @@ const styles = StyleSheet.create({
   },
   restTimerControls: {
     flexDirection: 'row',
-    gap: 8,
-    marginTop: 16,
+    gap: 6,
+    marginTop: 11,
   },
   restMainButton: {
     flex: 1,
     backgroundColor: '#EF4444',
-    paddingVertical: 13,
-    borderRadius: 4,
+    paddingVertical: 10,
+    borderRadius: 5,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1462,8 +1664,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#465051',
     paddingHorizontal: 8,
-    paddingVertical: 13,
-    borderRadius: 4,
+    paddingVertical: 10,
+    borderRadius: 5,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1483,7 +1685,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 12,
+    marginBottom: 4,
+    paddingBottom: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#394344',
   },
   sectionTitle: {
     color: '#B7C0C0',
@@ -1499,18 +1704,21 @@ const styles = StyleSheet.create({
     fontFamily: 'Roboto',
   },
   exerciseCard: {
-    backgroundColor: '#293233',
-    borderWidth: 1,
-    borderColor: '#465051',
-    padding: 15,
-    borderRadius: 5,
-    marginBottom: 12,
+    backgroundColor: 'transparent',
+    borderWidth: 0,
+    borderBottomWidth: 1,
+    borderBottomColor: '#394344',
+    paddingHorizontal: 0,
+    paddingTop: 17,
+    paddingBottom: 12,
+    borderRadius: 0,
+    marginBottom: 2,
   },
   exerciseTop: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 20,
+    marginBottom: 13,
   },
   exerciseTitleContainer: {
     flex: 1,
@@ -1518,25 +1726,23 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   exerciseNumber: {
-    color: '#EF4444',
-    fontSize: 11,
+    color: '#929B9C',
+    fontSize: 10,
     marginRight: 10,
     fontWeight: 'bold',
     fontFamily: 'Roboto',
   },
   exerciseName: {
     color: '#F2F4F4',
-    fontSize: 15,
-    fontWeight: 'bold',
+    fontSize: 16,
+    fontWeight: '600',
     flexShrink: 1,
     fontFamily: 'Roboto',
   },
   removeExerciseButton: {
-    paddingVertical: 7,
-    paddingHorizontal: 9,
-    borderWidth: 1,
-    borderColor: '#744444',
-    borderRadius: 4,
+    paddingVertical: 6,
+    paddingHorizontal: 3,
+    borderWidth: 0,
     marginLeft: 8,
   },
   removeExerciseText: {
@@ -1549,44 +1755,51 @@ const styles = StyleSheet.create({
   columnLabels: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 9,
-    transform: [{ translateX: 20 }],
+    gap: 6,
+    marginBottom: 10,
   },
   columnLabel: {
     color: '#929B9C',
-    fontSize: 8,
+    fontSize: 9,
     textAlign: 'center',
     fontFamily: 'Roboto',
   },
   setNumberColumn: {
-    width: '8%',
+    width: 26,
+    flexShrink: 0,
   },
   valueColumn: {
-    width: '25%',
+    flex: 1,
+    minWidth: 0,
   },
   checkColumn: {
-    width: '17%',
+    width: 40,
+    flexShrink: 0,
   },
   removeColumn: {
-    width: '12%',
+    width: 24,
+    flexShrink: 0,
   },
-
   weightHeader: {
-    alignItems: 'center',
+    alignItems: 'stretch',
     justifyContent: 'center',
-    gap: 5,
+    gap: 6,
   },
   unitToggle: {
+    width: '100%',
     flexDirection: 'row',
     backgroundColor: '#202829',
-    borderRadius: 4,
+    borderRadius: 5,
     padding: 2,
     borderWidth: 1,
     borderColor: '#465051',
   },
   unitOption: {
-    paddingVertical: 4,
-    paddingHorizontal: 6,
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 6,
+    paddingHorizontal: 2,
     borderRadius: 3,
   },
   unitOptionActive: {
@@ -1601,12 +1814,11 @@ const styles = StyleSheet.create({
   unitOptionTextActive: {
     color: '#FFFFFF',
   },
-
   setRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 9,
-    transform: [{ translateX: 20 }],
+    gap: 6,
+    marginBottom: 10,
   },
   completedSetRow: {
     opacity: 0.9,
@@ -1618,35 +1830,49 @@ const styles = StyleSheet.create({
     fontFamily: 'Roboto',
   },
   setInput: {
-    backgroundColor: '#202829',
-    borderWidth: 1,
-    borderColor: '#465051',
-    borderRadius: 4,
-    paddingVertical: 10,
-    paddingHorizontal: 3,
+    flex: 1,
+    minWidth: 0,
+    height: 40,
+    backgroundColor: '#293233',
+    borderWidth: 0,
+    borderColor: 'transparent',
+    borderRadius: 6,
+    paddingVertical: 0,
+    paddingHorizontal: 4,
     color: '#F2F4F4',
     textAlign: 'center',
-    fontSize: 12,
+    fontSize: 15,
     fontFamily: 'Roboto',
-    marginHorizontal: '1%',
+    includeFontPadding: false,
   },
   previousValue: {
     color: '#929B9C',
   },
-
-  // Animation wrapper preserves the original checkmark column width.
+  bodyweightField: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#293233',
+    borderColor: '#EF4444',
+  },
+  bodyweightText: {
+    color: '#EF4444',
+    fontSize: 12,
+    fontWeight: 'bold',
+    textAlign: 'center',
+    fontFamily: 'Roboto',
+  },
   checkButtonAnimationContainer: {
-    width: '12%',
-    height: 38,
-    marginHorizontal: '2%',
+    width: 38,
+    height: 40,
+    flexShrink: 0,
   },
   checkButton: {
     width: '100%',
     height: '100%',
     backgroundColor: '#293233',
-    borderWidth: 1,
-    borderColor: '#667172',
-    borderRadius: 5,
+    borderWidth: 0,
+    borderColor: 'transparent',
+    borderRadius: 6,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1664,6 +1890,9 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
   },
   removeSetButton: {
+    width: 24,
+    height: 40,
+    flexShrink: 0,
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 5,
@@ -1675,11 +1904,11 @@ const styles = StyleSheet.create({
     fontFamily: 'Roboto',
   },
   addSetButton: {
-    marginTop: 8,
-    padding: 10,
-    alignItems: 'center',
-    borderTopWidth: 1,
-    borderTopColor: '#465051',
+    marginTop: 5,
+    paddingVertical: 9,
+    alignItems: 'flex-start',
+    paddingLeft: 32,
+    borderTopWidth: 0,
   },
   addSetText: {
     color: '#EF4444',
@@ -1689,12 +1918,14 @@ const styles = StyleSheet.create({
     fontFamily: 'Roboto',
   },
   addExerciseCard: {
-    backgroundColor: '#293233',
-    borderWidth: 1,
-    borderColor: '#465051',
-    borderRadius: 5,
-    padding: 12,
+    backgroundColor: 'transparent',
+    borderWidth: 0,
+    borderRadius: 0,
+    paddingHorizontal: 0,
+    paddingVertical: 10,
     marginTop: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#394344',
   },
   addExerciseToggle: {
     flexDirection: 'row',
@@ -1724,11 +1955,11 @@ const styles = StyleSheet.create({
     marginTop: 12,
   },
   libraryToggle: {
-    backgroundColor: '#202829',
-    borderWidth: 1,
-    borderColor: '#465051',
-    borderRadius: 5,
-    padding: 14,
+    backgroundColor: '#293233',
+    borderWidth: 0,
+    borderColor: 'transparent',
+    borderRadius: 6,
+    padding: 12,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',

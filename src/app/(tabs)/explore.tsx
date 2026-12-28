@@ -1,4 +1,3 @@
-
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
@@ -10,6 +9,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { supabase } from '../../../lib/supabase';
 import CustomAlert from '../../components/CustomAlert';
@@ -27,6 +27,8 @@ type Notification = {
 };
 
 export default function SettingsScreen() {
+  const insets = useSafeAreaInsets();
+
   const {
     weightUnit,
     updateWeightUnit,
@@ -82,7 +84,10 @@ export default function SettingsScreen() {
 
     return (
       <Pressable
-        style={styles.option}
+        style={({ pressed }) => [
+          styles.option,
+          pressed && styles.pressed,
+        ]}
         onPress={() => updateWeightUnit(unit)}
       >
         <View style={styles.optionTextContainer}>
@@ -141,7 +146,6 @@ export default function SettingsScreen() {
     let localDataCleared = false;
 
     try {
-      // Delete the account and server-side data first.
       const { error } = await supabase.functions.invoke('delete-account');
 
       if (error) {
@@ -150,7 +154,6 @@ export default function SettingsScreen() {
 
       accountDeleted = true;
 
-      // Clear locally stored workout information.
       try {
         await resetWorkoutData();
         localDataCleared = true;
@@ -158,8 +161,6 @@ export default function SettingsScreen() {
         console.error('Failed to clear local workout data:', storageError);
       }
 
-      // The server has already deleted the account.
-      // Clear the session locally without another server request.
       await supabase.auth.signOut({ scope: 'local' });
 
       if (!localDataCleared) {
@@ -183,7 +184,6 @@ export default function SettingsScreen() {
       console.error('Account deletion error:', error);
 
       if (accountDeleted) {
-        // The server deletion succeeded, even if a later step failed.
         await supabase.auth.signOut({ scope: 'local' }).catch(console.error);
 
         showAlert(
@@ -209,14 +209,21 @@ export default function SettingsScreen() {
     <View style={styles.root}>
       <ScrollView
         style={styles.container}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[
+          styles.content,
+          {
+            paddingTop: insets.top + 30,
+            paddingBottom: Math.max(insets.bottom, 25) + 20,
+          },
+        ]}
         showsVerticalScrollIndicator={false}
       >
+        {/* HEADER */}
         <View style={styles.header}>
           <Text style={styles.title}>Settings</Text>
-          <Text style={styles.subtitle}>Customize your experience.</Text>
         </View>
 
+        {/* PREFERENCES */}
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>PREFERENCES</Text>
 
@@ -252,6 +259,7 @@ export default function SettingsScreen() {
           </View>
         </View>
 
+        {/* ACCOUNT */}
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>ACCOUNT</Text>
 
@@ -259,7 +267,7 @@ export default function SettingsScreen() {
             <Pressable
               style={({ pressed }) => [
                 styles.profileButton,
-                pressed && styles.profileButtonPressed,
+                pressed && styles.pressed,
               ]}
               onPress={() => router.push('/profile')}
             >
@@ -276,7 +284,7 @@ export default function SettingsScreen() {
 
               <Ionicons
                 name="chevron-forward"
-                size={19}
+                size={18}
                 color="#929B9C"
               />
             </Pressable>
@@ -299,7 +307,7 @@ export default function SettingsScreen() {
             <Pressable
               style={({ pressed }) => [
                 styles.logoutButton,
-                pressed && styles.logoutButtonPressed,
+                pressed && styles.buttonPressed,
               ]}
               onPress={handleLogout}
             >
@@ -309,6 +317,7 @@ export default function SettingsScreen() {
           </View>
         </View>
 
+        {/* DANGER ZONE */}
         <View style={styles.section}>
           <Text style={styles.dangerSectionTitle}>DANGER ZONE</Text>
 
@@ -339,7 +348,7 @@ export default function SettingsScreen() {
             <Pressable
               style={({ pressed }) => [
                 styles.deleteAccountButton,
-                pressed && styles.deleteAccountButtonPressed,
+                pressed && styles.buttonPressed,
                 deletingAccount && styles.disabledButton,
               ]}
               onPress={handleDeleteAccount}
@@ -363,6 +372,7 @@ export default function SettingsScreen() {
           </View>
         </View>
 
+        {/* FOOTER */}
         <View style={styles.footer}>
           <Text style={styles.footerTitle}>HYPERTROPHY</Text>
           <Text style={styles.footerSubtitle}>WORKOUT TRACKER</Text>
@@ -387,54 +397,56 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#202829',
   },
+
   container: {
     flex: 1,
     backgroundColor: '#202829',
   },
+
   content: {
     paddingHorizontal: 20,
-    paddingTop: 15,
-    paddingBottom: 35,
   },
+
   header: {
-    paddingTop: 70,
-    marginBottom: 28,
+    marginBottom: 30,
   },
+
   title: {
     color: '#F2F4F4',
     fontSize: 31,
-    fontWeight: '400',
+    marginTop: 35,
+    fontWeight: '700',
+    letterSpacing: -0.5,
     fontFamily: 'Roboto',
   },
-  subtitle: {
-    color: '#929B9C',
-    fontSize: 12,
-    marginTop: 5,
-    fontFamily: 'Roboto',
-  },
+
   section: {
     marginBottom: 25,
   },
+
   sectionTitle: {
     color: '#B7C0C0',
-    fontSize: 11,
-    fontWeight: '700',
+    fontSize: 10,
+    fontWeight: '800',
     letterSpacing: 1.5,
     marginBottom: 13,
     fontFamily: 'Roboto',
   },
+
   card: {
     backgroundColor: '#293233',
     borderWidth: 1,
     borderColor: '#465051',
-    borderRadius: 12,
-    padding: 17,
+    borderRadius: 13,
+    padding: 15,
   },
+
   cardHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 17,
+    marginBottom: 16,
   },
+
   iconContainer: {
     width: 38,
     height: 38,
@@ -444,63 +456,61 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginRight: 12,
   },
+
   cardHeading: {
     flex: 1,
   },
+
   cardTitle: {
     color: '#F2F4F4',
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: '800',
     letterSpacing: 0.7,
     fontFamily: 'Roboto',
   },
+
   cardSubtitle: {
     color: '#929B9C',
     fontSize: 10,
+    lineHeight: 15,
     marginTop: 4,
     fontFamily: 'Roboto',
   },
-  profileButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    minHeight: 55,
-    marginBottom: 15,
-  },
-  profileButtonPressed: {
-    opacity: 0.7,
-  },
-  accountDivider: {
-    height: 1,
-    backgroundColor: '#465051',
-    marginBottom: 17,
-  },
+
   options: {
     backgroundColor: '#202829',
     borderRadius: 9,
-    paddingHorizontal: 13,
+    paddingHorizontal: 12,
+    borderWidth: 1,
+    borderColor: '#354041',
   },
+
   option: {
-    minHeight: 66,
+    minHeight: 64,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
+
   optionTextContainer: {
     flex: 1,
     paddingRight: 12,
   },
+
   optionTitle: {
     color: '#F2F4F4',
     fontSize: 12,
     fontWeight: '700',
     fontFamily: 'Roboto',
   },
+
   optionDescription: {
     color: '#929B9C',
     fontSize: 10,
     marginTop: 4,
     fontFamily: 'Roboto',
   },
+
   radio: {
     width: 19,
     height: 19,
@@ -510,21 +520,38 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+
   radioSelected: {
     borderColor: RED,
   },
+
   radioInner: {
     width: 9,
     height: 9,
     borderRadius: 5,
     backgroundColor: RED,
   },
+
   separator: {
     height: 1,
     backgroundColor: '#354041',
   },
+
+  profileButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: 55,
+    marginBottom: 15,
+  },
+
+  accountDivider: {
+    height: 1,
+    backgroundColor: '#465051',
+    marginBottom: 17,
+  },
+
   logoutButton: {
-    height: 46,
+    height: 45,
     backgroundColor: RED,
     borderRadius: 9,
     flexDirection: 'row',
@@ -532,36 +559,37 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 9,
   },
-  logoutButtonPressed: {
-    opacity: 0.75,
-    transform: [{ scale: 0.98 }],
-  },
+
   logoutText: {
     color: '#FFFFFF',
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: '800',
     letterSpacing: 1,
     fontFamily: 'Roboto',
   },
+
   dangerSectionTitle: {
     color: RED,
-    fontSize: 11,
-    fontWeight: '700',
+    fontSize: 10,
+    fontWeight: '800',
     letterSpacing: 1.5,
     marginBottom: 13,
     fontFamily: 'Roboto',
   },
+
   dangerCard: {
     backgroundColor: '#293233',
     borderWidth: 1,
-    borderColor: '#704040',
-    borderRadius: 12,
-    padding: 17,
+    borderColor: '#604044',
+    borderRadius: 13,
+    padding: 15,
   },
+
   dangerHeader: {
     flexDirection: 'row',
     alignItems: 'center',
   },
+
   dangerIconContainer: {
     width: 38,
     height: 38,
@@ -571,13 +599,15 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginRight: 12,
   },
+
   dangerTitle: {
     color: '#F08080',
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: '800',
     letterSpacing: 0.7,
     fontFamily: 'Roboto',
   },
+
   dangerDescription: {
     color: '#929B9C',
     fontSize: 10,
@@ -586,8 +616,9 @@ const styles = StyleSheet.create({
     marginBottom: 16,
     fontFamily: 'Roboto',
   },
+
   deleteAccountButton: {
-    height: 46,
+    height: 45,
     backgroundColor: '#A83232',
     borderRadius: 9,
     flexDirection: 'row',
@@ -595,36 +626,46 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 9,
   },
-  deleteAccountButtonPressed: {
-    opacity: 0.75,
-    transform: [{ scale: 0.98 }],
-  },
-  disabledButton: {
-    opacity: 0.6,
-  },
+
   deleteAccountText: {
     color: '#FFFFFF',
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: '800',
     letterSpacing: 1,
     fontFamily: 'Roboto',
   },
+
+  disabledButton: {
+    opacity: 0.6,
+  },
+
   footer: {
     alignItems: 'center',
-    marginTop: 30,
+    marginTop: 12,
   },
+
   footerTitle: {
     color: '#465051',
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '800',
     letterSpacing: 2,
     fontFamily: 'Roboto',
   },
+
   footerSubtitle: {
     color: '#465051',
-    fontSize: 9,
+    fontSize: 8,
     letterSpacing: 1,
     marginTop: 4,
     fontFamily: 'Roboto',
+  },
+
+  pressed: {
+    opacity: 0.65,
+  },
+
+  buttonPressed: {
+    opacity: 0.75,
+    transform: [{ scale: 0.98 }],
   },
 });

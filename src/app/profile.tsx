@@ -1,12 +1,11 @@
-
 import { Ionicons } from '@expo/vector-icons';
 import { decode } from 'base64-arraybuffer';
+import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Image,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -14,6 +13,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { supabase } from '../../lib/supabase';
 import CustomAlert from '../components/CustomAlert';
@@ -29,6 +29,7 @@ type Notification = {
 
 export default function ProfileScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { user } = useAuth();
 
   const [displayName, setDisplayName] = useState('');
@@ -234,40 +235,56 @@ export default function ProfileScreen() {
     <View style={styles.root}>
       <ScrollView
         style={styles.container}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[
+          styles.content,
+          {
+            paddingTop: insets.top + 20,
+            paddingBottom: Math.max(insets.bottom, 25) + 20,
+          },
+        ]}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
       >
+        {/* HEADER */}
         <View style={styles.header}>
           <Pressable
-            style={styles.backButton}
+            style={({ pressed }) => [
+              styles.backButton,
+              pressed && styles.pressed,
+            ]}
             onPress={() => router.back()}
           >
-            <Ionicons name="arrow-back" size={21} color="#F2F4F4" />
+            <Ionicons name="arrow-back" size={20} color="#F2F4F4" />
           </Pressable>
 
-          <Text style={styles.eyebrow}>ACCOUNT SETTINGS</Text>
           <Text style={styles.title}>My Profile</Text>
           <Text style={styles.subtitle}>
             Manage your personal information.
           </Text>
         </View>
 
+        {/* PROFILE PHOTO */}
         <View style={styles.photoSection}>
           <Pressable
-            style={styles.avatarContainer}
+            style={({ pressed }) => [
+              styles.avatarContainer,
+              pressed && styles.avatarPressed,
+            ]}
             onPress={changePhoto}
             disabled={uploading}
           >
             {avatarUrl ? (
               <Image
                 key={avatarUrl}
-                source={{ uri: avatarUrl, cache: 'reload' }}
+                source={{ uri: avatarUrl }}
                 style={styles.avatar}
-                resizeMode="cover"
+                contentFit="cover"
+                cachePolicy="memory-disk"
+                transition={150}
                 onError={(event) => {
                   console.error(
                     'PROFILE IMAGE FAILED:',
-                    event.nativeEvent.error
+                    event.error
                   );
                   showAlert(
                     'Image Display Error',
@@ -277,7 +294,7 @@ export default function ProfileScreen() {
               />
             ) : (
               <View style={styles.avatarPlaceholder}>
-                <Ionicons name="person" size={48} color="#929B9C" />
+                <Ionicons name="person" size={43} color="#929B9C" />
               </View>
             )}
 
@@ -296,6 +313,7 @@ export default function ProfileScreen() {
           </Text>
         </View>
 
+        {/* PERSONAL INFORMATION */}
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>PERSONAL INFORMATION</Text>
 
@@ -314,7 +332,7 @@ export default function ProfileScreen() {
             />
 
             <Text style={styles.characterCount}>
-              {displayName.length}/24 characters
+              {displayName.length}/24 CHARACTERS
             </Text>
 
             <View style={styles.divider} />
@@ -322,11 +340,14 @@ export default function ProfileScreen() {
             <Text style={styles.inputLabel}>EMAIL ADDRESS</Text>
 
             <View style={styles.emailContainer}>
-              <Ionicons
-                name="mail-outline"
-                size={17}
-                color="#929B9C"
-              />
+              <View style={styles.emailIcon}>
+                <Ionicons
+                  name="mail-outline"
+                  size={17}
+                  color="#929B9C"
+                />
+              </View>
+
               <Text style={styles.emailText}>
                 {user?.email ?? 'Not available'}
               </Text>
@@ -334,10 +355,11 @@ export default function ProfileScreen() {
           </View>
         </View>
 
+        {/* SAVE */}
         <Pressable
           style={({ pressed }) => [
             styles.saveButton,
-            pressed && styles.saveButtonPressed,
+            pressed && styles.buttonPressed,
             saving && styles.disabledButton,
           ]}
           onPress={saveProfile}
@@ -347,11 +369,16 @@ export default function ProfileScreen() {
             <ActivityIndicator color="#FFFFFF" />
           ) : (
             <>
-              <Ionicons name="checkmark" size={19} color="#FFFFFF" />
+              <Ionicons name="checkmark" size={18} color="#FFFFFF" />
               <Text style={styles.saveButtonText}>SAVE CHANGES</Text>
             </>
           )}
         </Pressable>
+
+        <View style={styles.footer}>
+          <Text style={styles.footerTitle}>HYPERTROPHY</Text>
+          <Text style={styles.footerSubtitle}>WORKOUT TRACKER</Text>
+        </View>
       </ScrollView>
 
       <CustomAlert
@@ -370,25 +397,27 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#202829',
   },
+
   container: {
     flex: 1,
     backgroundColor: '#202829',
   },
+
   content: {
     paddingHorizontal: 20,
-    paddingTop: 15,
-    paddingBottom: 45,
   },
+
   loadingContainer: {
     flex: 1,
     backgroundColor: '#202829',
     alignItems: 'center',
     justifyContent: 'center',
   },
+
   header: {
-    paddingTop: 45,
-    marginBottom: 30,
+    marginBottom: 28,
   },
+
   backButton: {
     width: 40,
     height: 40,
@@ -398,96 +427,102 @@ const styles = StyleSheet.create({
     borderColor: '#465051',
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 24,
+    marginBottom: 23,
   },
-  eyebrow: {
-    color: RED,
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 1.5,
-    fontFamily: 'Roboto',
-  },
+
   title: {
     color: '#F2F4F4',
     fontSize: 31,
-    fontWeight: '400',
-    marginTop: 7,
+    fontWeight: '700',
+    letterSpacing: -0.5,
     fontFamily: 'Roboto',
   },
+
   subtitle: {
     color: '#929B9C',
     fontSize: 12,
     marginTop: 5,
     fontFamily: 'Roboto',
   },
+
   photoSection: {
     alignItems: 'center',
-    marginBottom: 36,
+    marginBottom: 32,
   },
+
   avatarContainer: {
-    width: 124,
-    height: 124,
-    borderRadius: 62,
+    width: 116,
+    height: 116,
+    borderRadius: 58,
     borderWidth: 2,
     borderColor: '#465051',
-    marginBottom: 15,
+    marginBottom: 14,
   },
+
   avatar: {
     width: '100%',
     height: '100%',
-    borderRadius: 62,
+    borderRadius: 58,
   },
+
   avatarPlaceholder: {
     flex: 1,
-    borderRadius: 62,
+    borderRadius: 58,
     backgroundColor: '#293233',
     alignItems: 'center',
     justifyContent: 'center',
   },
+
   cameraButton: {
     position: 'absolute',
     right: 0,
     bottom: 0,
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     backgroundColor: RED,
     borderWidth: 3,
     borderColor: '#202829',
     alignItems: 'center',
     justifyContent: 'center',
   },
+
   photoTitle: {
     color: '#F2F4F4',
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: '800',
-    letterSpacing: 1,
+    letterSpacing: 1.2,
     fontFamily: 'Roboto',
   },
+
   photoSubtitle: {
     color: '#929B9C',
     fontSize: 10,
     marginTop: 5,
     fontFamily: 'Roboto',
   },
+
   section: {
-    marginBottom: 25,
+    marginBottom: 24,
   },
+
   sectionTitle: {
     color: '#B7C0C0',
-    fontSize: 11,
-    fontWeight: '700',
+    fontSize: 10,
+    fontWeight: '800',
     letterSpacing: 1.5,
     marginBottom: 13,
     fontFamily: 'Roboto',
   },
+
   card: {
     backgroundColor: '#293233',
     borderWidth: 1,
     borderColor: '#465051',
-    borderRadius: 12,
-    padding: 17,
+    borderRadius: 13,
+    padding: 15,
   },
+
   inputLabel: {
     color: '#929B9C',
     fontSize: 10,
@@ -495,8 +530,9 @@ const styles = StyleSheet.create({
     letterSpacing: 1,
     fontFamily: 'Roboto',
   },
+
   input: {
-    height: 48,
+    height: 47,
     marginTop: 9,
     paddingHorizontal: 13,
     borderRadius: 8,
@@ -507,31 +543,48 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontFamily: 'Roboto',
   },
+
   characterCount: {
     color: '#697475',
     fontSize: 9,
     textAlign: 'right',
-    marginTop: 6,
+    marginTop: 7,
+    letterSpacing: 0.5,
     fontFamily: 'Roboto',
   },
+
   divider: {
     height: 1,
     backgroundColor: '#465051',
     marginVertical: 19,
   },
+
   emailContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
     marginTop: 11,
+    minHeight: 30,
   },
+
+  emailIcon: {
+    width: 30,
+    height: 30,
+    borderRadius: 8,
+    backgroundColor: '#354041',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 10,
+  },
+
   emailText: {
     color: '#F2F4F4',
     fontSize: 12,
+    flex: 1,
     fontFamily: 'Roboto',
   },
+
   saveButton: {
-    height: 50,
+    height: 47,
     backgroundColor: RED,
     borderRadius: 9,
     flexDirection: 'row',
@@ -539,18 +592,51 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 9,
   },
-  saveButtonPressed: {
-    opacity: 0.8,
-    transform: [{ scale: 0.98 }],
-  },
-  disabledButton: {
-    opacity: 0.65,
-  },
+
   saveButtonText: {
     color: '#FFFFFF',
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: '800',
     letterSpacing: 1,
     fontFamily: 'Roboto',
+  },
+
+  disabledButton: {
+    opacity: 0.6,
+  },
+
+  footer: {
+    alignItems: 'center',
+    marginTop: 30,
+  },
+
+  footerTitle: {
+    color: '#465051',
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 2,
+    fontFamily: 'Roboto',
+  },
+
+  footerSubtitle: {
+    color: '#465051',
+    fontSize: 8,
+    letterSpacing: 1,
+    marginTop: 4,
+    fontFamily: 'Roboto',
+  },
+
+  pressed: {
+    opacity: 0.65,
+  },
+
+  avatarPressed: {
+    opacity: 0.8,
+    transform: [{ scale: 0.98 }],
+  },
+
+  buttonPressed: {
+    opacity: 0.8,
+    transform: [{ scale: 0.98 }],
   },
 });

@@ -1,17 +1,19 @@
-
+import { Ionicons } from '@expo/vector-icons';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { decode } from 'base64-arraybuffer';
+import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Image,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+
 import { supabase } from '../../../lib/supabase';
 import CustomAlert from '../../components/CustomAlert';
 import { useAuth } from '../../context/AuthContext';
@@ -42,6 +44,12 @@ type Profile = {
 type HuddleMember = Member & {
   display_name: string;
   avatar_url: string | null;
+  avatar_path: string | null;
+};
+
+type CachedHuddleDetails = {
+  huddle: Huddle;
+  members: Array<Omit<HuddleMember, 'avatar_url'>>;
 };
 
 type LeaveHuddleResult = {
@@ -75,6 +83,11 @@ export default function HuddleDetailsScreen() {
 
   const isOwner = huddle?.owner_id === user?.id;
 
+  const cacheKey =
+    user && id
+      ? `@hypertrophy_huddle_details:${user.id}:${id}`
+      : null;
+
   const showAlert = (
     title: string,
     message: string,
@@ -104,131 +117,241 @@ export default function HuddleDetailsScreen() {
     });
   };
 
-  const fetchDetails = useCallback(async () => {
-    if (!user || !id) return;
+  const saveCachedDetails = useCallback(
+    async (
+      huddleData: Huddle,
+      memberData: HuddleMember[]
+    ) => {
+      if (!cacheKey) return;
 
-    setLoading(true);
+      try {
+        const cachedData: CachedHuddleDetails = {
+          huddle: huddleData,
+          members: memberData.map(
+            ({ avatar_url, ...member }) => member
+          ),
+        };
 
-    try {
-      const { data: huddleData, error: huddleError } = await supabase
-        .from('huddles')
-        .select('id, name, owner_id, created_at, photo_path')
-        .eq('id', id)
-        .single();
-
-      if (huddleError || !huddleData) {
-        console.error('Huddle details error:', huddleError?.message);
-        setHuddle(null);
-        setMembers([]);
-        setHuddlePhotoUrl(null);
-        return;
-      }
-
-      setHuddle(huddleData as Huddle);
-
-      if (huddleData.photo_path) {
-        const { data: photoData, error: photoError } =
-          await supabase.storage
-            .from('huddle-photos')
-            .createSignedUrl(huddleData.photo_path, 3600);
-
-        if (photoError) {
-          console.error('Huddle photo loading failed:', photoError.message);
-          setHuddlePhotoUrl(null);
-        } else {
-          setHuddlePhotoUrl(photoData.signedUrl);
-        }
-      } else {
-        setHuddlePhotoUrl(null);
-      }
-
-      const { data: memberData, error: memberError } = await supabase
-        .from('huddle_members')
-        .select('id, user_id, role, joined_at')
-        .eq('huddle_id', id)
-        .order('joined_at', { ascending: true });
-
-      if (memberError) throw memberError;
-
-      const memberRows = (memberData ?? []) as Member[];
-      const userIds = memberRows.map(member => member.user_id);
-
-      if (userIds.length === 0) {
-        setMembers([]);
-        return;
-      }
-
-      const { data: profileData, error: profileError } = await supabase
-        .from('profiles')
-        .select('id, display_name, avatar_path')
-        .in('id', userIds);
-
-      if (profileError) {
-        console.error('Huddle profiles error:', profileError.message);
-
-        setMembers(
-          memberRows.map(member => ({
-            ...member,
-            display_name: 'Athlete',
-            avatar_url: null,
-          }))
+        await AsyncStorage.setItem(
+          cacheKey,
+          JSON.stringify(cachedData)
         );
+      } catch (error) {
+        console.error('Failed to cache Huddle details:', error);
+      }
+    },
+    [cacheKey]
+  );
 
-        return;
+  const fetchDetails = useCallback(
+    async (showLoader = true) => {
+      if (!user || !id) return;
+
+      if (showLoader) {
+        setLoading(true);
       }
 
-      const profiles = (profileData ?? []) as Profile[];
-      const profileMap = new Map(
-        profiles.map(profile => [profile.id, profile])
-      );
+      try {
+        const { data: huddleData, error: huddleError } =
+          await supabase
+            .from('huddles')
+            .select('id, name, owner_id, created_at, photo_path')
+            .eq('id', id)
+            .single();
 
-      const memberResults = await Promise.all(
-        memberRows.map(async member => {
-          const profile = profileMap.get(member.user_id);
-          let avatarUrl: string | null = null;
+        if (huddleError || !huddleData) {
+          console.error('Huddle details error:', huddleError?.message);
+          setHuddle(null);
+          setMembers([]);
+          setHuddlePhotoUrl(null);
 
-          if (profile?.avatar_path) {
-            const { data: imageData, error: imageError } =
-              await supabase.storage
-                .from('profile-photos')
-                .createSignedUrl(profile.avatar_path, 3600);
-
-            if (imageError) {
-              console.error(
-                'Member avatar loading failed:',
-                imageError.message
-              );
-            } else {
-              avatarUrl = imageData.signedUrl;
-            }
+          if (cacheKey) {
+            await AsyncStorage.removeItem(cacheKey);
           }
 
-          return {
-            ...member,
-            display_name: profile?.display_name || 'Athlete',
-            avatar_url: avatarUrl,
-          };
-        })
-      );
+          return;
+        }
 
-      setMembers(memberResults);
-    } catch (error) {
-      console.error('Huddle fetch error:', error);
+        const fetchedHuddle = huddleData as Huddle;
 
-      showAlert(
-        'UNABLE TO LOAD HUDDLE',
-        error instanceof Error ? error.message : 'Something went wrong.'
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [user, id]);
+        setHuddle(fetchedHuddle);
+
+        if (fetchedHuddle.photo_path) {
+          const { data: photoData, error: photoError } =
+            await supabase.storage
+              .from('huddle-photos')
+              .createSignedUrl(fetchedHuddle.photo_path, 3600);
+
+          if (photoError) {
+            console.error(
+              'Huddle photo loading failed:',
+              photoError.message
+            );
+            setHuddlePhotoUrl(null);
+          } else {
+            setHuddlePhotoUrl(photoData.signedUrl);
+          }
+        } else {
+          setHuddlePhotoUrl(null);
+        }
+
+        const { data: memberData, error: memberError } =
+          await supabase
+            .from('huddle_members')
+            .select('id, user_id, role, joined_at')
+            .eq('huddle_id', id)
+            .order('joined_at', { ascending: true });
+
+        if (memberError) throw memberError;
+
+        const memberRows = (memberData ?? []) as Member[];
+        const userIds = memberRows.map(member => member.user_id);
+
+        if (userIds.length === 0) {
+          setMembers([]);
+          await saveCachedDetails(fetchedHuddle, []);
+          return;
+        }
+
+        const { data: profileData, error: profileError } =
+          await supabase
+            .from('profiles')
+            .select('id, display_name, avatar_path')
+            .in('id', userIds);
+
+        if (profileError) {
+          console.error(
+            'Huddle profiles error:',
+            profileError.message
+          );
+
+          const fallbackMembers: HuddleMember[] = memberRows.map(
+            member => ({
+              ...member,
+              display_name: 'Athlete',
+              avatar_url: null,
+              avatar_path: null,
+            })
+          );
+
+          setMembers(fallbackMembers);
+          await saveCachedDetails(fetchedHuddle, fallbackMembers);
+          return;
+        }
+
+        const profiles = (profileData ?? []) as Profile[];
+
+        const profileMap = new Map(
+          profiles.map(profile => [profile.id, profile])
+        );
+
+        const memberResults = await Promise.all(
+          memberRows.map(async member => {
+            const profile = profileMap.get(member.user_id);
+            let avatarUrl: string | null = null;
+
+            if (profile?.avatar_path) {
+              const { data: imageData, error: imageError } =
+                await supabase.storage
+                  .from('profile-photos')
+                  .createSignedUrl(profile.avatar_path, 3600);
+
+              if (imageError) {
+                console.error(
+                  'Member avatar loading failed:',
+                  imageError.message
+                );
+              } else {
+                avatarUrl = imageData.signedUrl;
+              }
+            }
+
+            return {
+              ...member,
+              display_name: profile?.display_name || 'Athlete',
+              avatar_url: avatarUrl,
+              avatar_path: profile?.avatar_path ?? null,
+            };
+          })
+        );
+
+        setMembers(memberResults);
+        await saveCachedDetails(fetchedHuddle, memberResults);
+      } catch (error) {
+        console.error('Huddle fetch error:', error);
+
+        if (showLoader) {
+          showAlert(
+            'UNABLE TO LOAD HUDDLE',
+            error instanceof Error
+              ? error.message
+              : 'Something went wrong.'
+          );
+        }
+      } finally {
+        if (showLoader) {
+          setLoading(false);
+        }
+      }
+    },
+    [user, id, cacheKey, saveCachedDetails]
+  );
 
   useEffect(() => {
-    if (!authLoading) fetchDetails();
-  }, [authLoading, fetchDetails]);
+    if (authLoading) return;
 
-  // Upload or change Huddle picture
+    let cancelled = false;
+
+    const initialize = async () => {
+      if (!user || !id || !cacheKey) {
+        setLoading(false);
+        return;
+      }
+
+      let hasCache = false;
+
+      try {
+        const savedData = await AsyncStorage.getItem(cacheKey);
+
+        if (savedData) {
+          const parsed = JSON.parse(savedData) as CachedHuddleDetails;
+
+          if (
+            parsed?.huddle?.id === id &&
+            Array.isArray(parsed.members)
+          ) {
+            hasCache = true;
+
+            if (!cancelled) {
+              setHuddle(parsed.huddle);
+
+              setMembers(
+                parsed.members.map(member => ({
+                  ...member,
+                  avatar_url: null,
+                }))
+              );
+
+              setLoading(false);
+            }
+          }
+        }
+      } catch (error) {
+        console.error('Failed to load cached Huddle details:', error);
+      }
+
+      if (cancelled) return;
+
+      await fetchDetails(!hasCache);
+    };
+
+    void initialize();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authLoading, user, id, cacheKey, fetchDetails]);
+
   const uploadHuddlePhoto = async () => {
     if (!huddle || !user || !isOwner || uploadingPhoto) return;
 
@@ -307,9 +430,12 @@ export default function HuddleDetailsScreen() {
 
       const oldPhotoPath = huddle.photo_path;
 
-      setHuddle(current =>
-        current ? { ...current, photo_path: filePath } : current
-      );
+      const updatedHuddle = {
+        ...huddle,
+        photo_path: filePath,
+      };
+
+      setHuddle(updatedHuddle);
 
       const { data: signedData, error: signedError } =
         await supabase.storage
@@ -317,11 +443,16 @@ export default function HuddleDetailsScreen() {
           .createSignedUrl(filePath, 3600);
 
       if (signedError) {
-        console.error('Signed URL creation failed:', signedError.message);
+        console.error(
+          'Signed URL creation failed:',
+          signedError.message
+        );
         setHuddlePhotoUrl(null);
       } else {
         setHuddlePhotoUrl(signedData.signedUrl);
       }
+
+      await saveCachedDetails(updatedHuddle, members);
 
       if (oldPhotoPath) {
         const { error: removeError } = await supabase.storage
@@ -345,14 +476,15 @@ export default function HuddleDetailsScreen() {
 
       showAlert(
         'UPLOAD FAILED',
-        error instanceof Error ? error.message : 'Something went wrong.'
+        error instanceof Error
+          ? error.message
+          : 'Something went wrong.'
       );
     } finally {
       setUploadingPhoto(false);
     }
   };
 
-  // Leave Huddle, including owner ownership transfer
   const leaveHuddle = () => {
     if (!huddle || !user || leaving) return;
 
@@ -402,6 +534,10 @@ export default function HuddleDetailsScreen() {
             throw new Error('The server returned an unexpected response.');
           }
 
+          if (cacheKey) {
+            await AsyncStorage.removeItem(cacheKey);
+          }
+
           if (result.action === 'transferred') {
             showAlert(
               'OWNERSHIP TRANSFERRED',
@@ -410,7 +546,6 @@ export default function HuddleDetailsScreen() {
               () => router.replace('/(tabs)/huddle')
             );
           } else if (result.action === 'deleted') {
-            // Clean up the Huddle photo from Supabase Storage.
             const { error: cleanupError } =
               await supabase.functions.invoke('cleanup-huddle-storage');
 
@@ -479,9 +614,13 @@ export default function HuddleDetailsScreen() {
 
           if (error) throw error;
 
-          setMembers(current =>
-            current.filter(item => item.user_id !== member.user_id)
+          const updatedMembers = members.filter(
+            item => item.user_id !== member.user_id
           );
+
+          setMembers(updatedMembers);
+
+          await saveCachedDetails(huddle, updatedMembers);
 
           showAlert(
             'MEMBER REMOVED',
@@ -506,7 +645,7 @@ export default function HuddleDetailsScreen() {
   if (authLoading || loading) {
     return (
       <View style={[styles.container, styles.centered]}>
-        <ActivityIndicator color={RED} />
+        <ActivityIndicator color={RED} size="large" />
       </View>
     );
   }
@@ -515,11 +654,16 @@ export default function HuddleDetailsScreen() {
     return (
       <View style={[styles.container, styles.centered]}>
         <Text style={styles.errorTitle}>Huddle unavailable</Text>
+
         <Text style={styles.errorDescription}>
           This Huddle could not be found or you don't have access to it.
         </Text>
-        <Pressable style={styles.backButton} onPress={() => router.back()}>
-          <Text style={styles.backButtonText}>GO BACK</Text>
+
+        <Pressable
+          style={styles.errorBackButton}
+          onPress={() => router.back()}
+        >
+          <Text style={styles.errorBackButtonText}>GO BACK</Text>
         </Pressable>
       </View>
     );
@@ -527,54 +671,74 @@ export default function HuddleDetailsScreen() {
 
   return (
     <View style={styles.container}>
-      <ScrollView showsVerticalScrollIndicator={false}>
-        <Pressable style={styles.backLink} onPress={() => router.back()}>
-          <Text style={styles.backLinkText}>‹  BACK TO HUDDLES</Text>
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={styles.content}
+      >
+        <Pressable
+          style={({ pressed }) => [
+            styles.backButton,
+            pressed && styles.pressed,
+          ]}
+          onPress={() => router.back()}
+        >
+          <Ionicons name="arrow-back" size={17} color="#929B9C" />
+          <Text style={styles.backButtonText}>BACK TO HUDDLES</Text>
         </Pressable>
 
         <View style={styles.header}>
-          <View style={styles.huddleIcon}>
-            {huddlePhotoUrl ? (
-              <Image
-                source={{ uri: huddlePhotoUrl }}
-                style={styles.huddlePhoto}
-                resizeMode="cover"
-              />
-            ) : (
-              <Text style={styles.huddleIconText}>
-                {huddle.name.charAt(0).toUpperCase()}
-              </Text>
+          <View style={styles.huddleIconWrapper}>
+            <View style={styles.huddleIcon}>
+              {huddlePhotoUrl ? (
+                <Image
+                  source={{ uri: huddlePhotoUrl }}
+                  style={styles.huddlePhoto}
+                  contentFit="cover"
+                  cachePolicy="memory-disk"
+                  transition={150}
+                />
+              ) : (
+                <Text style={styles.huddleIconText}>
+                  {huddle.name.charAt(0).toUpperCase()}
+                </Text>
+              )}
+            </View>
+
+            {isOwner && (
+              <Pressable
+                style={({ pressed }) => [
+                  styles.cameraButton,
+                  pressed && styles.pressed,
+                  uploadingPhoto && styles.disabledButton,
+                ]}
+                onPress={uploadHuddlePhoto}
+                disabled={uploadingPhoto}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  huddlePhotoUrl
+                    ? 'Change Huddle picture'
+                    : 'Add Huddle picture'
+                }
+              >
+                {uploadingPhoto ? (
+                  <ActivityIndicator color="#FFFFFF" size="small" />
+                ) : (
+                  <Ionicons
+                    name="camera-outline"
+                    size={17}
+                    color="#FFFFFF"
+                  />
+                )}
+              </Pressable>
             )}
           </View>
 
           <Text style={styles.title}>{huddle.name}</Text>
-          <Text style={styles.subtitle}>PRIVATE HUDDLE</Text>
-
-          {isOwner && (
-            <Pressable
-              style={({ pressed }) => [
-                styles.uploadPhotoButton,
-                pressed && styles.pressed,
-                uploadingPhoto && styles.disabledButton,
-              ]}
-              onPress={uploadHuddlePhoto}
-              disabled={uploadingPhoto}
-            >
-              {uploadingPhoto ? (
-                <ActivityIndicator color={RED} size="small" />
-              ) : (
-                <Text style={styles.uploadPhotoText}>
-                  {huddlePhotoUrl
-                    ? 'CHANGE HUDDLE PICTURE'
-                    : 'ADD HUDDLE PICTURE'}
-                </Text>
-              )}
-            </Pressable>
-          )}
         </View>
 
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>HUDDLE CONTENT</Text>
+
           <Text style={styles.sectionDescription}>
             Explore workouts and routines shared by your ka-huddles.
           </Text>
@@ -592,13 +756,26 @@ export default function HuddleDetailsScreen() {
                 })
               }
             >
+              <View style={styles.navigationIcon}>
+                <Ionicons
+                  name="barbell-outline"
+                  size={19}
+                  color={RED}
+                />
+              </View>
+
               <View style={styles.navigationInfo}>
                 <Text style={styles.navigationTitle}>SHARED ACTIVITY</Text>
                 <Text style={styles.navigationDescription}>
                   View completed workouts from Huddle members.
                 </Text>
               </View>
-              <Text style={styles.chevron}>›</Text>
+
+              <Ionicons
+                name="chevron-forward"
+                size={19}
+                color="#929B9C"
+              />
             </Pressable>
 
             <Pressable
@@ -613,13 +790,60 @@ export default function HuddleDetailsScreen() {
                 })
               }
             >
+              <View style={styles.navigationIcon}>
+                <Ionicons
+                  name="list-outline"
+                  size={19}
+                  color={RED}
+                />
+              </View>
+
               <View style={styles.navigationInfo}>
                 <Text style={styles.navigationTitle}>SHARED ROUTINES</Text>
                 <Text style={styles.navigationDescription}>
                   Browse and copy routines shared by members.
                 </Text>
               </View>
-              <Text style={styles.chevron}>›</Text>
+
+              <Ionicons
+                name="chevron-forward"
+                size={19}
+                color="#929B9C"
+              />
+            </Pressable>
+
+            <Pressable
+              style={({ pressed }) => [
+                styles.navigationCard,
+                pressed && styles.pressed,
+              ]}
+              onPress={() =>
+                router.push({
+                  pathname: '/huddle/[id]/calendar',
+                  params: { id: huddle.id },
+                })
+              }
+            >
+              <View style={styles.navigationIcon}>
+                <Ionicons
+                  name="calendar-outline"
+                  size={19}
+                  color={RED}
+                />
+              </View>
+
+              <View style={styles.navigationInfo}>
+                <Text style={styles.navigationTitle}>HUDDLE CALENDAR</Text>
+                <Text style={styles.navigationDescription}>
+                  View workout, rest, and skip days for every member.
+                </Text>
+              </View>
+
+              <Ionicons
+                name="chevron-forward"
+                size={19}
+                color="#929B9C"
+              />
             </Pressable>
           </View>
         </View>
@@ -628,12 +852,20 @@ export default function HuddleDetailsScreen() {
           <View style={styles.sectionHeader}>
             <View>
               <Text style={styles.sectionTitle}>MEMBERS</Text>
+
               <Text style={styles.memberCount}>
                 {members.length} {members.length === 1 ? 'MEMBER' : 'MEMBERS'}
               </Text>
             </View>
 
-            <Pressable onPress={fetchDetails}>
+            <Pressable
+              style={({ pressed }) => [
+                styles.refreshButton,
+                pressed && styles.pressed,
+              ]}
+              onPress={() => fetchDetails(true)}
+            >
+              <Ionicons name="refresh-outline" size={14} color={RED} />
               <Text style={styles.refreshText}>REFRESH</Text>
             </Pressable>
           </View>
@@ -655,7 +887,9 @@ export default function HuddleDetailsScreen() {
                         <Image
                           source={{ uri: member.avatar_url }}
                           style={styles.memberAvatarImage}
-                          resizeMode="cover"
+                          contentFit="cover"
+                          cachePolicy="memory-disk"
+                          transition={150}
                         />
                       ) : (
                         <Text style={styles.memberAvatarText}>
@@ -669,6 +903,7 @@ export default function HuddleDetailsScreen() {
                         {member.display_name}
                         {isCurrentUser ? ' (YOU)' : ''}
                       </Text>
+
                       <Text style={styles.memberJoined}>
                         Joined {new Date(member.joined_at).toLocaleDateString()}
                       </Text>
@@ -720,31 +955,52 @@ export default function HuddleDetailsScreen() {
         </View>
 
         <View style={styles.leaveSection}>
-          <Pressable
-            style={({ pressed }) => [
-              styles.leaveButton,
-              pressed && styles.pressed,
-              leaving && styles.disabledButton,
-            ]}
-            onPress={leaveHuddle}
-            disabled={leaving || uploadingPhoto || kickingMemberId !== null}
-          >
-            {leaving ? (
-              <ActivityIndicator color={RED} />
-            ) : (
-              <Text style={styles.leaveButtonText}>
-                {isOwner ? 'LEAVE HUDDLE AS OWNER' : 'LEAVE HUDDLE'}
-              </Text>
-            )}
-          </Pressable>
+          <Text style={styles.dangerLabel}>LEAVE HUDDLE</Text>
 
-          <Text style={styles.leaveDescription}>
-            {isOwner
-              ? members.length > 1
-                ? 'Ownership will transfer to the oldest remaining member.'
-                : 'Leaving will permanently delete this Huddle and its shared content.'
-              : "You will lose access to this Huddle's shared content."}
-          </Text>
+          <View style={styles.leaveCard}>
+            <Text style={styles.leaveDescription}>
+              {isOwner
+                ? members.length > 1
+                  ? 'Ownership will transfer to the oldest remaining member. The Huddle and its shared content will stay available.'
+                  : 'You are the only member. Leaving will permanently delete this Huddle and its shared content.'
+                : "You will lose access to this Huddle's shared content."}
+            </Text>
+
+            <Pressable
+              style={({ pressed }) => [
+                styles.leaveButton,
+                pressed && styles.pressed,
+                (leaving || uploadingPhoto || kickingMemberId !== null) &&
+                  styles.disabledButton,
+              ]}
+              onPress={leaveHuddle}
+              disabled={
+                leaving ||
+                uploadingPhoto ||
+                kickingMemberId !== null
+              }
+            >
+              {leaving ? (
+                <ActivityIndicator color={RED} />
+              ) : (
+                <>
+                  <Ionicons
+                    name="exit-outline"
+                    size={17}
+                    color={RED}
+                  />
+                  <Text style={styles.leaveButtonText}>
+                    {isOwner ? 'LEAVE HUDDLE AS OWNER' : 'LEAVE HUDDLE'}
+                  </Text>
+                </>
+              )}
+            </Pressable>
+          </View>
+        </View>
+
+        <View style={styles.footer}>
+          <Text style={styles.footerTitle}>HYPERTROPHY</Text>
+          <Text style={styles.footerSubtitle}>WORKOUT TRACKER</Text>
         </View>
       </ScrollView>
 
@@ -765,8 +1021,11 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#202829',
+  },
+  content: {
     paddingHorizontal: 20,
-    paddingTop: 28,
+    paddingTop: 15,
+    paddingBottom: 40,
   },
   centered: {
     justifyContent: 'center',
@@ -779,31 +1038,45 @@ const styles = StyleSheet.create({
   disabledButton: {
     opacity: 0.5,
   },
-  backLink: {
+
+  backButton: {
     alignSelf: 'flex-start',
-    paddingVertical: 10,
-    marginTop: 45,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 35,
+    marginBottom: 25,
+    paddingVertical: 8,
+    paddingHorizontal: 2,
   },
-  backLinkText: {
+  backButtonText: {
     color: '#929B9C',
     fontSize: 10,
     fontWeight: '700',
     letterSpacing: 1,
     fontFamily: 'Roboto',
   },
+
   header: {
     alignItems: 'center',
-    marginTop: 25,
-    marginBottom: 28,
+    marginBottom: 34,
+  },
+  huddleIconWrapper: {
+    width: 94,
+    height: 94,
+    marginBottom: 18,
+    position: 'relative',
+    overflow: 'visible',
   },
   huddleIcon: {
-    width: 100,
-    height: 100,
-    borderRadius: 22,
-    backgroundColor: '#354041',
+    width: 94,
+    height: 94,
+    borderRadius: 19,
+    backgroundColor: '#293233',
+    borderWidth: 1,
+    borderColor: '#465051',
     justifyContent: 'center',
     alignItems: 'center',
-    marginBottom: 15,
     overflow: 'hidden',
   },
   huddleIconText: {
@@ -816,48 +1089,30 @@ const styles = StyleSheet.create({
     width: '100%',
     height: '100%',
   },
-  uploadPhotoButton: {
-    marginTop: 14,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 7,
-    borderWidth: 1,
-    borderColor: RED,
-    minWidth: 165,
+  cameraButton: {
+    position: 'absolute',
+    right: -5,
+    bottom: -5,
+    width: 35,
+    height: 35,
+    borderRadius: 18,
+    backgroundColor: RED,
+    borderWidth: 3,
+    borderColor: '#202829',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  uploadPhotoText: {
-    color: RED,
-    fontSize: 9,
-    fontWeight: '800',
-    letterSpacing: 0.8,
-    fontFamily: 'Roboto',
-  },
   title: {
     color: '#F2F4F4',
-    fontSize: 25,
+    fontSize: 30,
     fontWeight: '700',
-    fontFamily: 'Roboto',
     textAlign: 'center',
-  },
-  subtitle: {
-    color: RED,
-    fontSize: 9,
-    fontWeight: '800',
-    letterSpacing: 1.5,
-    marginTop: 7,
     fontFamily: 'Roboto',
+    letterSpacing: -0.5,
   },
-  sectionLabel: {
-    color: '#929B9C',
-    fontSize: 9,
-    fontWeight: '700',
-    letterSpacing: 1,
-    fontFamily: 'Roboto',
-  },
+
   section: {
-    marginTop: 32,
+    marginBottom: 29,
   },
   sectionTitle: {
     color: '#B7C0C0',
@@ -870,24 +1125,37 @@ const styles = StyleSheet.create({
     color: '#929B9C',
     fontSize: 10,
     lineHeight: 16,
-    marginTop: 7,
+    marginTop: 6,
     marginBottom: 14,
     fontFamily: 'Roboto',
   },
+
   navigationList: {
-    gap: 11,
+    gap: 10,
   },
   navigationCard: {
+    minHeight: 78,
     backgroundColor: '#293233',
     borderWidth: 1,
     borderColor: '#465051',
     borderRadius: 12,
-    padding: 17,
+    paddingHorizontal: 14,
+    paddingVertical: 14,
     flexDirection: 'row',
     alignItems: 'center',
   },
+  navigationIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 10,
+    backgroundColor: '#354041',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 13,
+  },
   navigationInfo: {
     flex: 1,
+    paddingRight: 8,
   },
   navigationTitle: {
     color: '#F2F4F4',
@@ -899,15 +1167,11 @@ const styles = StyleSheet.create({
   navigationDescription: {
     color: '#929B9C',
     fontSize: 9,
-    lineHeight: 15,
+    lineHeight: 14,
     marginTop: 5,
     fontFamily: 'Roboto',
   },
-  chevron: {
-    color: RED,
-    fontSize: 25,
-    marginLeft: 8,
-  },
+
   sectionHeader: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -918,31 +1182,39 @@ const styles = StyleSheet.create({
     color: '#929B9C',
     fontSize: 9,
     marginTop: 5,
-    letterSpacing: 0.7,
-    fontFamily: 'Roboto',
-  },
-  refreshText: {
-    color: RED,
-    fontSize: 10,
-    fontWeight: '700',
     letterSpacing: 0.8,
     fontFamily: 'Roboto',
   },
+  refreshButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingVertical: 7,
+    paddingLeft: 8,
+  },
+  refreshText: {
+    color: RED,
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+    fontFamily: 'Roboto',
+  },
+
   memberList: {
-    gap: 10,
+    gap: 9,
   },
   memberCard: {
     backgroundColor: '#293233',
     borderWidth: 1,
     borderColor: '#465051',
-    borderRadius: 11,
-    padding: 13,
+    borderRadius: 12,
+    padding: 14,
     flexDirection: 'row',
     alignItems: 'center',
   },
   memberAvatar: {
-    width: 40,
-    height: 40,
+    width: 42,
+    height: 42,
     borderRadius: 11,
     backgroundColor: '#354041',
     justifyContent: 'center',
@@ -962,6 +1234,7 @@ const styles = StyleSheet.create({
   },
   memberInfo: {
     flex: 1,
+    paddingRight: 5,
   },
   memberName: {
     color: '#F2F4F4',
@@ -1019,7 +1292,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#293233',
     borderWidth: 1,
     borderColor: '#465051',
-    borderRadius: 11,
+    borderRadius: 12,
     padding: 20,
     alignItems: 'center',
   },
@@ -1029,35 +1302,72 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     fontFamily: 'Roboto',
   },
+
+  dangerLabel: {
+    color: RED,
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 1.5,
+    marginBottom: 12,
+    fontFamily: 'Roboto',
+  },
   leaveSection: {
-    marginTop: 35,
-    marginBottom: 45,
-    paddingTop: 20,
-    borderTopWidth: 1,
-    borderTopColor: '#465051',
+    marginTop: 5,
+    marginBottom: 15,
+  },
+  leaveCard: {
+    backgroundColor: '#293233',
+    borderWidth: 1,
+    borderColor: '#704040',
+    borderRadius: 12,
+    padding: 16,
+  },
+  leaveDescription: {
+    color: '#929B9C',
+    fontSize: 10,
+    lineHeight: 16,
+    marginBottom: 15,
+    fontFamily: 'Roboto',
   },
   leaveButton: {
+    height: 45,
     borderWidth: 1,
-    borderColor: RED,
+    borderColor: 'rgba(239,68,68,0.65)',
+    backgroundColor: 'rgba(239,68,68,0.08)',
     borderRadius: 9,
-    paddingVertical: 15,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 8,
   },
   leaveButtonText: {
     color: RED,
     fontSize: 10,
     fontWeight: '800',
-    letterSpacing: 1,
+    letterSpacing: 0.9,
     fontFamily: 'Roboto',
   },
-  leaveDescription: {
-    color: '#929B9C',
+
+  footer: {
+    alignItems: 'center',
+    marginTop: 20,
+    marginBottom: 15,
+  },
+  footerTitle: {
+    color: '#465051',
+    fontSize: 12,
+    fontWeight: '800',
+    letterSpacing: 2,
+    fontFamily: 'Roboto',
+  },
+  footerSubtitle: {
+    color: '#465051',
     fontSize: 9,
-    textAlign: 'center',
-    marginTop: 10,
+    letterSpacing: 1,
+    marginTop: 4,
     fontFamily: 'Roboto',
   },
+
   errorTitle: {
     color: '#F2F4F4',
     fontSize: 18,
@@ -1073,14 +1383,14 @@ const styles = StyleSheet.create({
     maxWidth: 270,
     fontFamily: 'Roboto',
   },
-  backButton: {
+  errorBackButton: {
     backgroundColor: RED,
     paddingHorizontal: 20,
     paddingVertical: 12,
     borderRadius: 8,
     marginTop: 20,
   },
-  backButtonText: {
+  errorBackButtonText: {
     color: '#FFFFFF',
     fontSize: 10,
     fontWeight: '800',
